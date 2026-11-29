@@ -19,6 +19,7 @@ Before a run, the whole config is checked and every problem is listed by field n
 | `satellites.orbits[ ]` | One per satellite: `"keplerian"`, `"cartesian"` or `"tle"`, each able to override `mass_kg`, `cd`, `cr`, `area_m2`. [Details](#orbits) |
 | `satellites.pattern` | Instead of `orbits`: a Walker constellation or a train. [Details](#pattern) |
 | `maneuvers[ ]` | Optional impulsive burns: `{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}`. [Details](#maneuvers) |
+| `ground_stations[ ]` | Optional, Earth only, up to 50. `{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}`. Finds every pass of every satellite and reports pass statistics. [Details](#ground_stations) |
 
 ## A minimal config
 
@@ -347,6 +348,60 @@ Two satellites in a train; one raises its orbit with two along-track burns, then
 }
 ```
 
+## ground_stations
+
+A list of up to 50 stations on the Earth. For every satellite and station the run finds each pass, from AOS (acquisition of signal: the satellite rises above the station's minimum elevation) to LOS (loss of signal: it sets below it), and reports statistics. Earth only.
+
+| Field | Type and limits | Notes |
+|---|---|---|
+| `name` | text | Unique, non-empty, without commas, quotes, #, ; or =. |
+| `lat_deg` | -90 to 90 | Geodetic latitude on the WGS84 ellipsoid. |
+| `lon_deg` | -180 to 360 | East longitude. |
+| `alt_m` | -500 to 20,000 | Height above the WGS84 ellipsoid. Default 0. |
+| `min_elevation_deg` | 0 up to, not including, 90 | The elevation mask: a pass is when the satellite is at or above this. Default 10. |
+
+**Elevation** is the geometric angle of the satellite above the station's horizontal plane (perpendicular to the ellipsoid normal at the station): 0° on the horizon, 90° overhead. There is no refraction (a real satellite at the horizon appears about 0.5° higher), no terrain mask and no antenna model. The station is placed in the Earth-fixed frame from its geodetic coordinates and turned with the same Earth orientation as the rest of the run, including `earth_orientation.dut1_s`.
+
+**Pass times** are found on the satellite's output rows, as eclipse events are: the trajectory is interpolated between rows, and each crossing of the mask is bisected to 0.1 ms. The interpolation limits the accuracy: against rows written every second, passes from 60 s rows agree to under 1 ms, and from 300 s rows to 0.1 s. Above `output_step_s` = 300 the run warns. Each pass also records its maximum elevation and when it happens. A pass cut off by the start or end of the run is marked open. A grazing pass, one whose peak is only just above the mask and lasts a few seconds, is found too.
+
+**Statistics** are reported per satellite per station, and for the satellite with any station (overlapping passes merged into one window):
+
+| Statistic | Definition |
+|---|---|
+| passes | Passes whose AOS is inside the run. A pass already under way at the start is not counted. |
+| passes per day | Passes divided by the run length in days. |
+| contact per day | Total time above the mask, clipped to the run, divided by the run length in days. |
+| mean pass | Mean duration of complete passes (both AOS and LOS inside the run). |
+| gaps | The time from the LOS of one pass to the AOS of the next. Only consecutive passes make a gap: the time before the first pass and after the last is not counted. The mean and the longest are reported. |
+| max elevation | The highest elevation of any pass. |
+
+The run length for a satellite that re-enters is up to its re-entry. Over less than a day the run warns, because per-day figures are noisy; several days give steadier ones.
+
+A sun-synchronous and a mid-inclination satellite, watched by a mid-latitude and a polar station for three days:
+
+```json
+{
+  "parent": { "shape": "earth_default" },
+  "start_epoch": "2026-11-10T06:30:00.000 UTC",
+  "duration": "P3D",
+  "integrator": { "type": "dop853", "rtol": 1e-10, "atol": 1e-6 },
+  "output_step_s": 60,
+  "ground_stations": [
+    { "name": "BLR", "lat_deg": 12.97, "lon_deg": 77.59, "alt_m": 920 },
+    { "name": "SVALBARD", "lat_deg": 78.23, "lon_deg": 15.39, "min_elevation_deg": 5 }
+  ],
+  "satellites": {
+    "count": 2,
+    "mass_kg": 100,
+    "names": ["INCLINED", "SSO"],
+    "orbits": [
+      { "type": "keplerian", "a_m": 6878137, "e": 0.001, "i_deg": 51.6, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0 },
+      { "type": "keplerian", "a_m": 7078137, "e": 0.001, "i_deg": 97.6, "raan_deg": 80, "argp_deg": 0, "ta_deg": 0 }
+    ]
+  }
+}
+```
+
 ## Warnings
 
 These do not stop a run:
@@ -355,6 +410,8 @@ These do not stop a run:
 - **High eccentricity:** e above 0.85 with RK4, where a small step is needed at periapsis.
 - **Near-equatorial orbit:** inclination within 0.05° of the equator, where the ascending node and LTAN are undefined.
 - **Space weather:** with NRLMSISE-00, when any part of the run uses CelesTrak's predictions or the defaults rather than measured values.
+- **Pass times:** with ground stations, an `output_step_s` above 300 s, where pass times are no longer good to 0.1 s.
+- **Short run:** with ground stations, a run under a day, where per-day pass statistics are noisy.
 
 ## plan.csv reference
 
@@ -374,6 +431,7 @@ Every run writes `plan.csv`: comment lines starting with `#`, a column header, t
 | `# config:` | The full config, as one line of JSON. |
 | `# column:` | Name, unit and frame of each column. |
 | `# report:` | One line per satellite; keys below. |
+| `# gs_report:` | With ground stations: one line per satellite and station; keys below. |
 | `# impact:` | One line per satellite that hit the surface or re-entered; keys below. |
 
 ### Columns
@@ -402,5 +460,7 @@ A satellite that hits the surface or re-enters has no rows after that time.
 | `perturbation_work_j_per_kg` | Work done by all extra forces, when Sun and Moon gravity is on. |
 | `burns`, `dv_total_m_s` | Number of burns and their total delta-v. |
 | `ltan_start`, `ltan_end`, `ltan_drift_min_per_day` | LTAN at the start and end, and its drift rate (Earth). |
+
+With ground stations, each `# report:` line also has the statistics for the satellite with any station: `gs_passes`, `gs_passes_per_day`, `gs_contact_s_per_day`, `gs_mean_gap_s`, `gs_max_gap_s`. Each `# gs_report:` line has `sat`, `station`, `passes`, `passes_per_day`, `contact_s_per_day`, `mean_pass_s`, `mean_gap_s`, `max_gap_s` and `max_elev_deg`, with `n/a` where there is nothing to report (no passes, or fewer than two). The statistics are defined under [ground_stations](#ground_stations).
 
 Impact lines have `sat`, `kind` (`reentry` with drag, `impact` without), `epoch_utc`, `t_s`, `body_fixed_m` (x y z), `lat_deg` and `lon_deg`.
