@@ -17,6 +17,8 @@ Two kinds of error matter. **Numerical error** is how far the integrator is from
 | Sun and Moon gravity | Orekit (30 days in GEO); the textbook GEO tilt rate | 1.2 cm; 0.95° a year in 2026 |
 | Moon position | ERFA `eraMoon98` | under 1 mm (the model itself is good to about 6 km) |
 | Earth orientation | ERFA's full IAU 2006/2000A (`c2t06a`) | 7.5 mm at the surface |
+| Ground-station positions and elevation | ERFA `gd2gc` | 1.3 nm in position; 3e-8° in elevation |
+| Ground-station passes | Orekit `TopocentricFrame` and `ElevationDetector`, 374 passes | under 1 ms in AOS and LOS with 60 s rows (table below) |
 | Time scales (UTC, TAI, TT, TDB, GPS) | ERFA | 0.12 µs |
 | Energy bookkeeping | every run reports it | relative energy drift typically 1e-9 or less |
 
@@ -39,6 +41,37 @@ RK4 at 1 day takes 86,400 / step steps, so 8,640 at 10 s. Errors grow roughly in
 - **With RK4,** 10 s is fine for LEO pictures and charts (tens of centimetres a day). Use 1 to 5 s for precise work. For eccentric orbits the step must suit perigee, not the average: the Molniya row shows this. GEO is forgiving even at 60 s.
 - **With drag and SRP, RK4 cannot do better than about 1 cm a day** in LEO however small the step, because the shadow boundary and space-weather changes fall inside its steps. DOP853 lands on them and keeps converging.
 
+## Ground-station passes
+
+Pass times were checked against Orekit's `TopocentricFrame`, `ElevationDetector` and `ElevationExtremumDetector` (`validation/compare_passes.py`). There were four 3-day cases with six stations each:
+
+- **Stations:** Svalbard and McMurdo near the poles, Quito on the equator with a 0° mask, Hanle at 4.5 km with a 30° mask, a 15 km platform, and Bangalore.
+- **Earth orientation:** UT1 − UTC of 0 and 0.5 s, given to Orekit through its own Earth-orientation history.
+- **Output steps:** 60 s and 300 s rows.
+
+Orekit found the passes twice: once on the simulator's own trajectory, and once on its own J2–J4 propagation from the same start. "Same trajectory" means an Orekit ephemeris built from the simulator's rows. Every simulator pass matched an Orekit pass, and neither side found a pass the other missed. Passes cut by the start or end of the run are left out.
+
+| Case | Satellite | Output step | Passes | Worst AOS | Worst LOS | Worst peak time | Worst peak elevation |
+|---|---|---|---|---|---|---|---|
+| Low orbits, UT1 = UTC | SSO 550 km | 60 s | 113 | 0.42 ms | 0.58 ms | 2.9 ms | 1.6e-5° |
+| Low orbits, UT1 = UTC | 420 km, 51.6° | 60 s | 48 | 0.33 ms | 0.31 ms | 3 ms | 2.5e-5° |
+| Low orbits, UT1 = UTC + 0.5 s | SSO 550 km | 60 s | 115 | 0.41 ms | 0.38 ms | 2.8 ms | 1.6e-5° |
+| Low orbits, UT1 = UTC + 0.5 s | 420 km, 51.6° | 60 s | 47 | 0.25 ms | 0.24 ms | 2.1 ms | 2.4e-5° |
+| Molniya and MEO | Molniya | 60 s | 23 | 0.93 ms | 0.96 ms | 16 ms | 1.6e-5° |
+| Molniya and MEO | MEO 20,200 km | 60 s | 28 | 0.048 ms | 0.041 ms | 20 ms | 2.2e-8° |
+| Low orbits, 300 s rows | SSO 550 km | 300 s | 113 | 217 ms | 291 ms | 224 ms | 0.010° |
+| Low orbits, 300 s rows | 420 km, 51.6° | 300 s | 48 | 264 ms | 152 ms | 249 ms | 0.016° |
+
+The table gives the worse of the two Orekit references. With 60 s rows they differ only for the Molniya orbit, where Orekit's own orbit moves the times by under 1 ms. By mask (60 s rows), the worst AOS or LOS is:
+
+| Mask | 0° | 5° | 10° | 30° |
+|---|---|---|---|---|
+| Worst AOS or LOS | 0.93 ms | 0.96 ms | 0.94 ms | 0.89 ms |
+
+- **Peak times** differ by milliseconds because elevation is flat at the top of a pass. The peak elevation itself agrees to 1e-5°.
+- **UT1 check:** run against Orekit with UT1 − UTC wrongly set to 0, the 0.5 s case is off by up to 220 ms. The sub-millisecond agreement therefore includes the Earth rotation.
+- **Choosing an output step:** the error comes almost entirely from interpolating between output rows. Against passes found on 1 s rows, it is 0.2 ms at 60 s, 4 ms at 120 s and up to 0.3 s at 300 s. Above 300 s the run warns.
+
 ## Limits
 
 - **Gravity:** zonal terms J2 to J4 only. Tesseral harmonics are left out; in LEO they cause metres to tens of metres of difference over a day.
@@ -47,6 +80,7 @@ RK4 at 1 day takes 86,400 / step steps, so 8,640 at 10 s. Errors grow roughly in
 - **Shadow:** a cylinder with no penumbra, so eclipse entry and exit times are off by up to several seconds.
 - **Earth orientation:** no polar motion (about 10 m at the surface), and UT1 is UTC plus a fixed `dut1_s`. UT1 - UTC is always within 0.9 s, which is up to about 400 m of ground position at the equator if left at 0. Inertial positions, and the orbit itself, are hardly affected; ground tracks and longitudes are.
 - **TLEs:** SGP4 sets the starting state; the simulator's own forces carry it from there, so the trajectory drifts from what SGP4 would predict. Measured after one day: 0.25 to 12 km for LEO TLEs, about 170 km for a Molniya TLE (SDP4 includes lunisolar and resonance terms that a short run here does not reproduce from a single state). TLEs themselves are typically good to about a kilometre at their epoch.
+- **Ground stations:** geometric elevation, no refraction (about 0.5° at the horizon, so about 10 s on each end of a low-orbit pass at a 0° mask), no terrain, no antenna slew limits, no range or Sun-angle constraints. A station is a point on the WGS84 ellipsoid.
 - **Re-entry:** a satellite is stopped at 80 km. Below that neither the models nor a point mass are meaningful.
 - **Burns** are instantaneous. Long burns lose a little efficiency in reality that is not modelled.
 - **Not modelled:** attitude, solar panels or any shape beyond a single area, gravity between satellites, mesh-shaped bodies, relativity, Earth tides.

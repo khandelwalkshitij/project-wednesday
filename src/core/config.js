@@ -32,7 +32,7 @@ export function normalizeConfig(raw) {
     return E.length === n0;
   }
   if (!isObj(raw)) throw new ConfigError(['config: must be a JSON object']);
-  keys(raw, ['parent', 'earth_orientation', 'start_epoch', 'duration', 'end_epoch', 'integrator', 'output_step_s', 'satellites', 'force_model', 'maneuvers'], '');
+  keys(raw, ['parent', 'earth_orientation', 'start_epoch', 'duration', 'end_epoch', 'integrator', 'output_step_s', 'satellites', 'force_model', 'maneuvers', 'ground_stations'], '');
   var c = {}, pr = raw.parent;
   // parent
   if (!isObj(pr)) E.push('parent: required object');
@@ -177,6 +177,28 @@ export function normalizeConfig(raw) {
       c.sats.push({ name: names[i], mass: mi, cd: ci, cr: cri, area: ai, state: st });
     });
   }
+  // ground stations (SIM_108)
+  c.stations = [];
+  if (raw.ground_stations !== undefined) {
+    var gsl = raw.ground_stations, gnames = [];
+    if (c.parent && c.parent.shape !== 'earth_default') E.push('ground_stations: only available for parent.shape "earth_default"');
+    else if (!Array.isArray(gsl)) E.push('ground_stations: must be a list of stations such as {"name": "BLR", "lat_deg": 12.97, "lon_deg": 77.59}');
+    else {
+      if (gsl.length > 50) E.push('ground_stations: at most 50 stations (found ' + gsl.length + ')');
+      gsl.forEach(function (g, j) {
+        var p = 'ground_stations[' + j + ']';
+        if (!isObj(g)) { E.push(p + ': must be an object with name, lat_deg, lon_deg'); return; }
+        keys(g, ['name', 'lat_deg', 'lon_deg', 'alt_m', 'min_elevation_deg'], p);
+        var nm = g.name;
+        if (typeof nm !== 'string' || !nm.trim() || /[,"\n\r#;=]/.test(nm)) E.push(p + '.name: must be non-empty text without commas, quotes, #, ; or =');
+        else if (gnames.indexOf(nm.trim()) >= 0) E.push(p + '.name: duplicate name "' + nm.trim() + '"');
+        else gnames.push(nm.trim());
+        var lat = num(g, 'lat_deg', p, { min: -90, max: 90 }), lon = num(g, 'lon_deg', p, { min: -180, max: 360 });
+        var alt = g.alt_m === undefined ? 0 : num(g, 'alt_m', p, { min: -500, max: 20000 }), mk = g.min_elevation_deg === undefined ? 10 : num(g, 'min_elevation_deg', p, { min: 0, lt: 90 });
+        c.stations.push({ name: typeof nm === 'string' ? nm.trim() : '', lat: lat * D2R, lon: lon * D2R, alt: alt, mask: mk * D2R });
+      });
+    }
+  }
   // manoeuvres (SIM_038)
   c.burns = c.sats.map(function () { return []; });
   if (raw.maneuvers !== undefined) {
@@ -227,6 +249,10 @@ export function normalizeConfig(raw) {
     if (nOut * c.sats.length > LIMITS.maxRows) E.push('output_step_s: run would write ' + nOut * c.sats.length + ' rows (limit ' + LIMITS.maxRows + '). Increase output_step_s or shorten the run');
     if (nSteps * c.sats.length > LIMITS.maxSatSteps) E.push('integrator.time_step_s: run needs ' + nSteps * c.sats.length + ' satellite-steps (limit ' + LIMITS.maxSatSteps + '). Increase the step or shorten the run');
     if (c.atmosphere === 'nrlmsise00' && c.epoch && c.duration > 0) spaceWeatherNotes(utcNominal(c.epoch.tt), utcNominal(c.epoch.tt + c.duration), c.spaceWeather).forEach(function (w) { W.push(w); });
+    if (c.stations.length) {
+      if (c.outStep > 300) W.push('output_step_s is ' + c.outStep + ' s: pass times (AOS, LOS) are found on the output rows: about 1 ms at 60 s, up to 0.3 s at 300 s, and worse above. Use a smaller output step for precise pass times.');
+      if (c.duration < 86400) W.push('The run is ' + (c.duration / 3600).toFixed(1) + ' h long: pass statistics are per day and are noisy over less than a day. Use a run of a day or more, ideally several.');
+    }
     c.nSteps = nSteps; c.nOut = nOut; c.warnings = W;
   }
   if (E.length) throw new ConfigError(E);

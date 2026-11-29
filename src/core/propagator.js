@@ -16,6 +16,7 @@ import { fitLine, fmtHms, ltanFromMatrix, unwrapHours } from './ltan.js';
 import { crc32, mmul, mvec, rotZ } from './math.js';
 import { moonPosition } from './moon.js';
 import { makeParent } from './parent.js';
+import { allPasses } from './stations.js';
 import { inShadow, sunDirection, sunDistanceAu } from './sun.js';
 import { formatUtc, leap, utcNominal } from './time.js';
 import { NUT00B } from '../data/nutation-iau2000b.js';
@@ -223,17 +224,20 @@ export function* simulate(rawConfig) {
       var any = false; for (i = 0; i < N; i++) if (kk < nValid[i]) any = true;
       if (!any) break;
       var tq = kk * c.outStep, epoch = formatUtc(tt0 + tq), rot = rotDeg(tq), ts = fmtT(tq), Mk = isE ? earthRotation(tt0 + tq, P.dut1).M : null, sdk = isE ? sunDirection(tt0 + tq) : null;
-      for (i = 0; i < N; i++) if (kk < nValid[i]) { lines.push(row(i, epoch, ts, outS[i], 6 * kk, rot, sdk)); if (Mk) addLt(i, tq, Mk, outS[i], 6 * kk); }
+      for (i = 0; i < N; i++) if (kk < nValid[i]) { lines.push(row(i, epoch, ts, outS[i], 6 * kk, rot, sdk)); if (Mk) addLt(i, tq, Mk, outS[i], 6 * kk); if (trk) trkPush(i, tq, outS[i], 6 * kk); }
     }
     return stats;
   }
   var pA = P.poleAt(tt0), pm, p1, i, o, k;
+  // ground stations: every satellite's output rows (inertial), kept so passes can be found after the run
+  var trk = c.stations.length ? c.sats.map(function () { return { t: [], y: [] }; }) : null;
+  function trkPush(i, t, a, off) { var T = trk[i]; T.t.push(t); for (var q = 0; q < 6; q++) T.y.push(a[off + q]); }
   var ep0 = formatUtc(tt0), rot0 = rotDeg(0), M0 = isE ? earthRotation(tt0, P.dut1).M : null, sd0 = isE ? sunDirection(tt0) : null, summary = [];
   for (i = 0; i < N; i++) {
     for (k = 0; k < 6; k++) y[6 * i + k] = c.sats[i].state[k];
     pw0[i] = deriv(y, 6 * i, pA, f0, 6 * i, bc[i], c.sats[i], 0, sd0); alive.push(true); tImp[i] = Infinity;
     var e0 = energy(y, 6 * i, pA); E0[i] = e0[0]; J0[i] = e0[1];
-    lines.push(row(i, ep0, '0', y, 6 * i, rot0, sd0));
+    lines.push(row(i, ep0, '0', y, 6 * i, rot0, sd0)); if (trk) trkPush(i, 0, y, 6 * i);
     LT.push({ t: [], h: [] }); if (isE) addLt(i, 0, M0, y, 6 * i);
     var el = stateToKep(P.mu, c.sats[i].state), closed = el.a > 0 && el.e < 1;     // orbit summary at start_epoch (SIM_082)
     summary.push(closed ? { period: TWO_PI * Math.sqrt(el.a * el.a * el.a / P.mu), hp: el.a * (1 - el.e) - P.radius, ha: el.a * (1 + el.e) - P.radius } : null);
@@ -284,7 +288,7 @@ export function* simulate(rawConfig) {
           var sl = segList[i], q = sl.length - 1; while (q > 0 && sl[q].t0 > tk + eps) q--;
           var hs = sl[q].t1 - sl[q].t0; hermite(sl[q].y0, sl[q].f0, sl[q].y1, sl[q].f1, 0, hs, hs > 0 ? Math.min(1, Math.max(0, (tk - sl[q].t0) / hs)) : 1, tmp); src = tmp; so = 0;
         } else if (!(s > 1 - 1e-12)) { hermite(y, f0, yn, f1, 6 * i, h, s, tmp); src = tmp; so = 0; }
-        lines.push(row(i, epoch, ts, src, so, rot, sdk)); if (Mk) addLt(i, tk, Mk, src, so);
+        lines.push(row(i, epoch, ts, src, so, rot, sdk)); if (Mk) addLt(i, tk, Mk, src, so); if (trk) trkPush(i, tk, src, so);
       }
       kOut++;
     }
@@ -301,6 +305,9 @@ export function* simulate(rawConfig) {
     var sw = y; y = yn; yn = sw; sw = f0; f0 = f1; f1 = sw; sw = pw0; pw0 = pw1; pw1 = sw; pA = p1; sdA = sdB;
     if (n % 400 === 399) yield (n + 1) / c.nSteps;
   }
+  // ground-station passes (SIM_111 to SIM_114)
+  var gs = trk ? allPasses(trk.map(function (T) { return { t: Float64Array.from(T.t), y: Float64Array.from(T.y) }; }), tt0, P.dut1, c.stations) : null;
+  function gv(x, d) { return x === null || x === undefined ? 'n/a' : x.toFixed(d); }
   // header (SIM_055, SIM_062, SIM_066, SIM_069)
   var rd = poleRaDec(P.poleAt(tt0)), H = [];
   H.push('# plan.csv written by Project Wednesday');
@@ -325,19 +332,24 @@ export function* simulate(rawConfig) {
     var L = LT[i], ok = isE && L.h.length > 1, fit = ok ? fitLine(L.t, L.h) : null, sm = summary[i];
     return { name: sat.name, energyDrift: dE[i], jacobiDrift: hasJ ? dJ[i] : null, impact: null, dragWork: drag && !srp && !tb3 ? W[i] : null, nonGravWork: (drag || srp) && !tb3 ? W[i] : null, perturbationWork: tb3 ? W[i] : null, burnEnergy: EB[i], dvTotal: dvT[i], burns: c.burns[i].length,
       period: sm ? sm.period : null, perigeeAlt: sm ? sm.hp : null, apogeeAlt: sm ? sm.ha : null,
-      ltanStart: ok ? L.h[0] : null, ltanEnd: ok ? L.h[L.h.length - 1] : null, ltanDrift: ok ? fit[0] * 60 * 86400 : null };
+      ltanStart: ok ? L.h[0] : null, ltanEnd: ok ? L.h[L.h.length - 1] : null, ltanDrift: ok ? fit[0] * 60 * 86400 : null, gs: gs ? gs[i] : null };
   });
   impacts.forEach(function (im) { report.filter(function (r) { return r.name === im.name; })[0].impact = im; });
   report.forEach(function (r) {
     H.push('# report: sat=' + r.name + '; energy_rel_drift=' + r.energyDrift.toExponential(3) + (hasJ ? '; jacobi_rel_drift=' + r.jacobiDrift.toExponential(3) : '') +
       (r.period !== null ? '; period_s=' + r.period.toFixed(3) + '; perigee_alt_m=' + r.perigeeAlt.toFixed(1) + '; apogee_alt_m=' + r.apogeeAlt.toFixed(1) : '') +
       (r.dragWork !== null ? '; drag_work_j_per_kg=' + r.dragWork.toExponential(6) : '') + (srp && !tb3 ? '; nongrav_work_j_per_kg=' + r.nonGravWork.toExponential(6) : '') + (tb3 ? '; perturbation_work_j_per_kg=' + r.perturbationWork.toExponential(6) : '') + (r.burns ? '; burns=' + r.burns + '; dv_total_m_s=' + r.dvTotal.toFixed(6) : '') +
-      (r.ltanStart !== null ? '; ltan_start=' + fmtHms(r.ltanStart) + '; ltan_end=' + fmtHms(r.ltanEnd) + '; ltan_drift_min_per_day=' + r.ltanDrift.toFixed(4) : ''));
+      (r.ltanStart !== null ? '; ltan_start=' + fmtHms(r.ltanStart) + '; ltan_end=' + fmtHms(r.ltanEnd) + '; ltan_drift_min_per_day=' + r.ltanDrift.toFixed(4) : '') +
+      (r.gs ? '; gs_passes=' + r.gs.network.stats.passes + '; gs_passes_per_day=' + gv(r.gs.network.stats.perDay, 4) + '; gs_contact_s_per_day=' + gv(r.gs.network.stats.contactPerDayS, 2) + '; gs_mean_gap_s=' + gv(r.gs.network.stats.meanGapS, 1) + '; gs_max_gap_s=' + gv(r.gs.network.stats.maxGapS, 1) : ''));
+    if (r.gs) r.gs.byStation.forEach(function (b) {
+      var q = b.stats; H.push('# gs_report: sat=' + r.name + '; station=' + b.station + '; passes=' + q.passes + '; passes_per_day=' + gv(q.perDay, 4) + '; contact_s_per_day=' + gv(q.contactPerDayS, 2) + '; mean_pass_s=' + gv(q.meanPassS, 2) +
+        '; mean_gap_s=' + gv(q.meanGapS, 1) + '; max_gap_s=' + gv(q.maxGapS, 1) + '; max_elev_deg=' + gv(q.maxElDeg, 3));
+    });
     if (r.impact) H.push('# impact: sat=' + r.name + '; kind=' + r.impact.kind + '; epoch_utc=' + r.impact.epoch + '; t_s=' + r.impact.t.toFixed(3) + '; body_fixed_m=' + r.impact.bodyFixed.map(function (v) { return v.toFixed(3); }).join(' ') +
       '; lat_deg=' + r.impact.latDeg.toFixed(5) + '; lon_deg=' + r.impact.lonDeg.toFixed(5));
   });
   H.push(COLUMNS.map(function (col) { return col[0]; }).join(','));
-  return { csv: H.join('\n') + '\n' + lines.join('\n') + '\n', report: report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: 'dop853', rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: 'rk4' }, parent: { shape: P.shape, mu: P.mu, radius: P.radius } };
+  return { csv: H.join('\n') + '\n' + lines.join('\n') + '\n', report: report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: 'dop853', rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: 'rk4' }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs };
 }
 
 export function run(rawConfig) { var g = simulate(rawConfig), r; do { r = g.next(); } while (!r.done); return r.value; }

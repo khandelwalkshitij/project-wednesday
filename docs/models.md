@@ -54,6 +54,16 @@ Active when `force_model.third_body` is true. The Sun and Moon act as point mass
 
 GM values are from JPL DE440. The Moon's position comes from the Meeus series as implemented in ERFA `eraMoon98` (about 3" RMS, 6 km). The Sun's comes from the same low-precision formula used for SRP and shadows (about 30", 10,000 km), which is ample for a perturbation this size. In LEO the effect is tens to hundreds of metres a day. In GEO it is the main perturbation, tilting the orbit by roughly 0.75 to 0.95° a year.
 
+## Ground stations
+
+For Earth, `ground_stations` lists stations by geodetic latitude, longitude and height above the WGS84 ellipsoid. Each is fixed in the ITRF and turns with the same Earth orientation as the rest of the run, including `dut1_s` and without polar motion.
+
+- **Elevation** is the geometric angle of the satellite above the station's horizontal plane, the plane perpendicular to the ellipsoid normal: 0° on the horizon, 90° overhead. Refraction is not modelled. It lifts a satellite on the horizon by about 0.5°, so with a 0° mask a real low-orbit pass starts and ends roughly 10 s earlier and later than computed. At a 10° mask refraction is about 0.1° and the difference is a second or two.
+- **Passes.** A pass runs from AOS (the satellite rises through the station's minimum elevation) to LOS (it sets through it). Passes are found on each satellite's output rows the way eclipse events are: the trajectory is interpolated between rows and sampled every 20 s, and each crossing is bisected to 0.1 ms. Each pass records its highest elevation and when it happens. A sampled peak just under the mask is refined, so a grazing pass a few seconds long is not missed. A pass cut off by the start or end of the run is marked open.
+- **Statistics,** per satellite and station and for any station: passes per day, contact time per day, mean pass length, mean and longest gap. They are written to `plan.csv` and defined in the [config reference](config-reference.md#ground_stations).
+
+Because the search runs on the output rows, its accuracy is set by `output_step_s`: about 1 ms at 60 s, 0.3 s at 300 s. See [accuracy and limits](accuracy.md#ground-station-passes).
+
 ## Inputs
 
 Initial orbits can be osculating Keplerian elements, an inertial position and velocity, or a two-line element set (TLE). A TLE is propagated to the start epoch with SGP4 (SDP4 for periods of 225 minutes or more), converted from TEME to GCRF, and from then on the simulator's own force model takes over, so the orbit drifts away from what SGP4 would predict. Constellations can be generated as a Walker pattern or a train. Burns are impulsive, in LVLH axes (radial, along-track, cross-track) or inertial axes.
@@ -67,6 +77,7 @@ Initial orbits can be osculating Keplerian elements, an inertial position and ve
 | LTAN | Local time of the ascending node: the mean local solar time when the satellite crosses the equator going north, with the node measured on the true equator of date. The drift rate is a least-squares line through the samples, and needs at least 3 orbits and 12 hours. |
 | Beta angle | The angle between the Sun direction and the orbit plane. |
 | Burns, Δv | Number of burns and total delta-v per satellite. |
+| Station passes | With ground stations: passes, passes per day, contact time per day and the longest gap, for any station. Per-station figures are in `plan.csv` and the pass table. |
 
 ## Source, licence and attribution
 

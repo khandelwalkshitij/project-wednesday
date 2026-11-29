@@ -6,7 +6,7 @@ import { colour, fields } from '../app/util.js';
 import { cam, placeCamera, resize } from './camera.js';
 import { SPEEDS } from './index.js';
 import { TAU, buildTrace, mapBaseFrom, setView, view } from './map.js';
-import { T, amb, api, baseCanvas, globe, head, impactMarks, labels, markerGeo, satGroup, sunLine, sunMark, texture } from './scene.js';
+import { T, amb, api, baseCanvas, globe, head, impactMarks, labels, markerGeo, satGroup, stationMarks, sunLine, sunMark, texture } from './scene.js';
 
 export var st;
 
@@ -26,7 +26,23 @@ export function rotAt(t) {
   return V.plan.rot[lo] + d * (t - tm[lo]) / dt;
 }
 
-export function select(i) { V.selected = i; V.sats.forEach(function (o, k) { o.btn.setAttribute('aria-pressed', k === i); o.path.material.uniforms.uGain.value = k === i ? 1.0 : 0.6; }); $('telemetry').hidden = false; V.lastHud = 0; }
+export function select(i) { V.selected = i; V.sats.forEach(function (o, k) { o.btn.setAttribute('aria-pressed', k === i); o.path.material.uniforms.uGain.value = k === i ? 1.0 : 0.6; }); $('telemetry').hidden = false; V.lastHud = 0; fillPassTable(); }
+
+// the list of the selected satellite's passes under the run report: station, AOS, LOS, duration, max elevation. Click a row to play from its peak.
+export function fillPassTable() {
+  var box = $('passBox'), o = V.sats && V.sats[V.selected], P = o && o.passes; if (!box) return;
+  if (!P) { box.hidden = true; return; }
+  box.hidden = false;
+  var all = [], tb = $('passTable').tBodies[0], n = P.network.stats, fmt = function (t) { return S.formatUtc(V.plan.tt0 + t).slice(8, 19).replace('T', ' '); }, mmss = function (s) { return Math.floor(s / 60) + ':' + ('0' + Math.round(s % 60)).slice(-2); };
+  P.byStation.forEach(function (r) { r.passes.forEach(function (q) { all.push({ st: r.station, p: q }); }); }); all.sort(function (a, b) { return a.p.aos - b.p.aos; });
+  $('passSummary').textContent = o.s.name + ', any station: ' + n.passes + ' passes' + (n.perDay !== null ? ', ' + n.perDay.toFixed(1) + ' a day, ' + (n.contactPerDayS / 60).toFixed(1) + ' min of contact a day' : '') + (n.maxGapS !== null ? ', longest gap ' + (n.maxGapS / 3600).toFixed(1) + ' h' : '') + '. Times are UTC: day of month, then hh:mm:ss. * marks a pass cut by the run\'s start or end. Click a row to play from its peak.';
+  tb.textContent = '';
+  all.slice(0, 300).forEach(function (a) {
+    var tr = el('tr'), q = a.p, cut = q.openStart || q.openEnd ? ' *' : ''; [a.st, fmt(q.aos) + (q.openStart ? ' *' : ''), fmt(q.los) + (q.openEnd ? ' *' : ''), mmss(q.los - q.aos) + cut, q.maxEl.toFixed(1) + '°'].forEach(function (txt, k) { tr.appendChild(el('td', txt, k > 2 ? 'num' : '')); });
+    tr.title = 'Play from the peak of this pass'; tr.addEventListener('click', function () { V.simT = q.tMax; V.lastHud = 0; }); tb.appendChild(tr);
+  });
+  if (all.length > 300) { var more = el('tr'); more.appendChild(el('td', 'and ' + (all.length - 300) + ' more: the Passes tab has a Save CSV with every pass.')); more.firstChild.colSpan = 5; tb.appendChild(more); }
+}
 
 export function setPlaying(v) { V.playing = v; $('play').textContent = v ? 'Pause' : 'Play'; }
 
@@ -42,6 +58,7 @@ export function init() {
     globe.material.map = texture(p.parent.shape); globe.material.needsUpdate = true; globe.scale.set(1, 1 - p.parent.flattening, 1);
     while (satGroup.children.length) { var ch = satGroup.children[0]; satGroup.remove(ch); if (ch.geometry !== markerGeo) ch.geometry.dispose(); ch.material.dispose(); }
     while (impactMarks.children.length) impactMarks.remove(impactMarks.children[0]);
+    while (stationMarks.children.length) { var smk = stationMarks.children[0]; stationMarks.remove(smk); smk.material.dispose(); }
     labels.textContent = ''; $('legend').textContent = ''; V.sats = [];
     V.isEarth = p.parent.shape === 'earth_default'; amb.intensity = V.isEarth ? 0.4 : 0.62; head.intensity = V.isEarth ? 1.05 : 0.75; sunMark.visible = sunLine.visible = V.isEarth;
     V.sunLabel = el('span', 'Sun'); V.sunLabel.style.color = '#ffd000'; V.sunLabel.style.display = 'none'; labels.appendChild(V.sunLabel);
@@ -74,6 +91,12 @@ export function init() {
       if (im) { var b = im.body_fixed_m.split(' ').map(Number); mark = new T.Mesh(markerGeo, new T.MeshBasicMaterial({ color: 0xff5a4a })); mark.position.set(b[0] / R, b[1] / R, b[2] / R); mark.scale.setScalar(0.025); mark.visible = false; impactMarks.add(mark); }
       V.sats.push({ s: s, path: path, marker: marker, label: lab, btn: btn, impact: im ? +im.t_s : Infinity, mark: mark, lost: null,
         trace: buildTrace(p, s), impLL: im ? [+im.lon_deg * D2R, +im.lat_deg * D2R] : null, mapPts: [] });
+    });
+    // ground stations (Earth only): a marker and a label each, fixed in the body-fixed frame. Positions are ITRF / radius, like the impact markers.
+    V.stations = (p.stations || []).map(function (gst) {
+      var fr = S.stationFrame(gst), mk = new T.Mesh(markerGeo, new T.MeshBasicMaterial({ color: 0x40e0ff })), lb = el('span', gst.name);
+      mk.position.set(fr.ecef[0] / R, fr.ecef[1] / R, fr.ecef[2] / R); stationMarks.add(mk); lb.style.color = '#40e0ff'; labels.appendChild(lb);
+      return { st: gst, fr: fr, mark: mk, label: lb, lat: gst.lat, lon: ((gst.lon + Math.PI) % TAU + TAU) % TAU - Math.PI };
     });
     cam.home = cam.dist = Math.max(3.2, 2.7 * rmax / R); cam.az = 0.9; cam.el = 0.42; placeCamera();
     var dur = p.times[p.times.length - 1], best = SPEEDS[0]; SPEEDS.forEach(function (sp) { if (Math.abs(Math.log(dur / sp / 75)) < Math.abs(Math.log(dur / best / 75))) best = sp; });
@@ -117,6 +140,9 @@ export function init() {
       o.alt = { t: Float64Array.from(tm), h: Float64Array.from(hm), rt: sv.t, raw: raw, slope: fa[0], icpt: fa[1], uf: uf, avg: avg,
         fitOk: per > 0 && sv.t[n - 1] - sv.t[0] >= Math.max(3 * per, 43200) };   // a drift rate needs at least 3 orbits and 12 h
     });
+    // ground-station passes for every satellite, from the saved rows (the same code the run used for the plan.csv report keys)
+    V.passes = V.stations.length ? S.allPasses(V.sats.map(function (o) { return o.s; }), p.tt0, p.dut1, p.stations) : null;
+    V.sats.forEach(function (o, i) { o.passes = V.passes ? V.passes[i] : null; });
     select(0); setPlaying(true); resize();
   };
 

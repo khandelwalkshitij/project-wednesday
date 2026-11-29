@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 (in progress, not yet released)
+
+- Ground stations (SIM_086, SIM_087, SIM_108 to SIM_116):
+  - **Config:** `ground_stations` lists up to 50 Earth stations by name, geodetic latitude, longitude, height above WGS84 and minimum elevation (default 10°). Stations are fixed in the ITRF and use the run's Earth orientation, including `dut1_s`.
+  - **Passes:** found from AOS to LOS on the output rows, the way eclipse events are, by bisection to 0.1 ms, with the peak elevation and its time. Grazing passes a few seconds long are found too, and passes cut off by the start or end of the run are marked.
+  - **Statistics,** per satellite per station and for any station: passes per day, contact time per day, mean pass length, and mean and longest gap. In `plan.csv` the network keys (`gs_*`) go on each `# report:` line, and new `# gs_report:` lines hold the per-station figures.
+  - **Viewer:**
+    - stations and the selected satellite's visibility circles on the map, with passes highlighted on the ground track;
+    - stations as points on the globe;
+    - a pass table under the report, where clicking a row plays from that pass's peak;
+    - a Passes chart tab with a contact timeline per station and for any station, and a CSV of every pass.
+  - **Setup form and preset:** a Ground stations group in the setup form, and a three-day ground-station preset.
+  - **Validated against Orekit's `ElevationDetector`:** with 60 s rows, every AOS and LOS agrees to under 1 ms over 374 passes. The cases cover LEO, sun-synchronous, Molniya and MEO orbits, masks of 0 to 30°, polar, equatorial and high stations, and UT1 − UTC of 0 and 0.5 s. With 300 s rows the worst disagreement is 0.29 s. Scripts are `validation/export-passes.mjs` and `validation/compare_passes.py`; results are in `docs/accuracy.md`.
+  - **New warnings:** `output_step_s` above 300 s with stations, and runs shorter than a day, whose per-day statistics are noisy.
+
 ## 0.4.0
 
 - Validated against Orekit on every example config plus two SRP cases. Table in the README, scripts in `validation/`.

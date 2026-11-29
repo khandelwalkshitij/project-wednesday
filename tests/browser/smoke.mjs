@@ -24,6 +24,10 @@ async function shot(page, file) {
   try { fs.writeFileSync(file, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } finally { await cdp.detach(); }
 }
 
+// Tab and chart-save buttons are clicked through the DOM. Headless Chromium with SwiftShader sometimes stops producing frames
+// for 20 s or more on the canvas tabs (same on v0.4.0), and Playwright's click waits for two stable frames first.
+const domClick = (page, sel) => page.$eval(sel, e => e.click());
+const tab = (page, v) => domClick(page, '[role=tab][data-v=' + v + ']');
 async function suite(browser, url, tag) {
   console.log('\n=== ' + tag + ': ' + url);
   const page = await browser.newPage({ viewport: { width: 1360, height: 820 } }), errs = [];
@@ -42,17 +46,17 @@ async function suite(browser, url, tag) {
   const report = (await page.innerText('#report')).replace(/\s+/g, ' ');
   check(tag + ': 3-satellite drag + SRP + burns run completes', /Boosted 300.*2, 4\.00 m\/s/.test(report) && (report.match(/Completed/g) || []).length === 3, report.slice(0, 160));
   for (const v of ['map', 'ltan', 'alt', 'beta', 'ecl', 'range', 'docs', 'globe']) {
-    await page.click('[role=tab][data-v=' + v + ']'); await page.waitForTimeout(250); await shot(page, OUT + '/' + tag + '-' + v + '.png');
+    await tab(page, v); await page.waitForTimeout(250); await shot(page, OUT + '/' + tag + '-' + v + '.png');
   }
   check(tag + ': docs tab shows the documentation pages', /Config reference[\s\S]*Accuracy and limits[\s\S]*Glossary/.test(await page.evaluate(() => { document.querySelector('[role=tab][data-v=docs]').click(); return document.getElementById('docs').innerText; })));
-  await page.click('[role=tab][data-v=globe]');
+  await tab(page, 'globe');
   const exports = [];
   for (const v of ['ltan', 'alt', 'beta', 'ecl', 'range']) {
-    await page.click('[role=tab][data-v=' + v + ']'); const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#saveChart')]);
+    await tab(page, v); const [dl] = await Promise.all([page.waitForEvent('download'), domClick(page, '#saveChart')]);
     const p = OUT + '/' + tag + '-' + dl.suggestedFilename(); await dl.saveAs(p); exports.push(fs.readFileSync(p, 'utf8').split('\n').length - 2);
   }
   check(tag + ': every chart exports a CSV with rows', exports.every(n => n > 0), exports.join(', '));
-  await page.click('[role=tab][data-v=globe]');
+  await tab(page, 'globe');
   const csv = await page.evaluate(() => OrbitalSim.csv());
   check(tag + ': plan.csv names the SRP model and non-gravitational work', /solar radiation pressure/.test(csv) && /nongrav_work_j_per_kg/.test(csv));
 
@@ -72,6 +76,20 @@ async function suite(browser, url, tag) {
   const nPre = await page.$$eval('#preset option', o => o.length);
   for (let i = 1; i < nPre; i++) { await page.selectOption('#preset', { index: i }); await page.waitForFunction(() => !document.getElementById('run').disabled, null, { timeout: 120000 }); }
   check(tag + ': every preset runs', (await page.$eval('#errors', e => e.hidden)), nPre - 1 + ' presets');
+
+  // ground stations: markers, pass table, Passes tab, CSV, form
+  await page.selectOption('#preset', { label: 'Earth: ground stations, three days of passes' });
+  await page.waitForFunction(() => !document.getElementById('run').disabled && !document.getElementById('passBox').hidden && [...document.querySelectorAll('#labels span')].some(e => e.textContent === 'SVALBARD'), null, { timeout: 120000 });
+  const gsRows = await page.$$eval('#passTable tbody tr', r => r.length), gsTxt = await page.$eval('#passSummary', e => e.textContent);
+  await tab(page, 'globe'); await page.waitForTimeout(400);
+  const labs = await page.$$eval('#labels span', e => e.map(x => x.textContent));
+  await tab(page, 'map'); await page.waitForTimeout(400); await shot(page, OUT + '/' + tag + '-stations-map.png');
+  await tab(page, 'passes'); await page.waitForTimeout(400); await shot(page, OUT + '/' + tag + '-passes.png');
+  const [gdl] = await Promise.all([page.waitForEvent('download'), domClick(page, '#saveChart')]); const gp = OUT + '/' + tag + '-' + gdl.suggestedFilename(); await gdl.saveAs(gp); const gl = fs.readFileSync(gp, 'utf8').split('\n');
+  check(tag + ': ground stations: pass table, Passes CSV and station labels', gsRows > 10 && /passes/.test(gsTxt) && gl[0].startsWith('sat_name,station,aos_utc,los_utc') && gl.length - 2 >= gsRows && ['BLR', 'SVALBARD', 'PERTH'].every(n => labs.includes(n)), gsRows + ' table rows, ' + (gl.length - 2) + ' CSV rows');
+  await tab(page, 'globe'); await page.click('text=Add station'); await page.waitForTimeout(200);
+  const gcfg = JSON.parse(await page.inputValue('#config')); await page.click('#run'); await page.waitForFunction(() => !document.getElementById('run').disabled); await page.waitForTimeout(200);
+  check(tag + ': ground stations: Add station writes ground_stations and the run is valid', gcfg.ground_stations.length === 4 && gcfg.ground_stations[3].name === 'GS-4' && (await page.$eval('#errors', e => e.hidden)), gcfg.ground_stations.length + ' stations');
 
   // narrow screen
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300); await shot(page, OUT + '/' + tag + '-mobile.png');

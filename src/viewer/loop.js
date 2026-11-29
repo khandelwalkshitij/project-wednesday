@@ -68,6 +68,12 @@ export function frame(now) {
     if (!showL || gone || hid || v3.z > 1) o.label.style.display = 'none';
     else { o.label.style.display = ''; o.label.style.left = ((v3.x + 1) / 2 * W).toFixed(1) + 'px'; o.label.style.top = ((1 - v3.y) / 2 * H).toFixed(1) + 'px'; }
   });
+  (V.stations || []).forEach(function (gs) {       // ground stations: marker size follows the distance, label hidden on the far side of the Earth
+    gs.mark.getWorldPosition(v3); var d = v3.distanceTo(cp); gs.mark.scale.setScalar(d * px * 4.6);
+    var vis = v3.x * cp.x + v3.y * cp.y + v3.z * cp.z > v3.lengthSq(); v3.project(camera);
+    if (!showL || !vis || v3.z > 1) gs.label.style.display = 'none';
+    else { gs.label.style.display = ''; gs.label.style.left = ((v3.x + 1) / 2 * W + 6).toFixed(1) + 'px'; gs.label.style.top = ((1 - v3.y) / 2 * H).toFixed(1) + 'px'; }
+  });
   renderer.render(scene, camera);
   }
   if (now - V.lastHud > 120) { V.lastHud = now; $('epoch').textContent = S.formatUtc(V.plan.tt0 + V.simT).replace('T', ' ').replace('Z', ' UTC'); $('elapsed').textContent = fmtElapsed(V.simT) + '  of  ' + fmtElapsed(tEnd).slice(3); telemetry(); }

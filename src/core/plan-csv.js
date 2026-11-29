@@ -6,11 +6,11 @@ import { COLUMNS } from './propagator.js';
 
 // ---------------------------------------------------------------- plan.csv reader (SIM_051, SIM_074)
 export function parsePlanCsv(text) {
-  var lines = text.split(/\r?\n/), meta = { dataFiles: [], reports: [], impacts: [] }, i = 0;
+  var lines = text.split(/\r?\n/), meta = { dataFiles: [], reports: [], impacts: [], gsReports: [] }, i = 0;
   for (; i < lines.length && lines[i].charAt(0) === '#'; i++) {
     var m = /^#\s*([a-z_0-9]+):\s*(.*)$/.exec(lines[i]); if (!m) continue;
     if (m[1] === 'config') meta.config = JSON.parse(m[2]);
-    else if (m[1] === 'data_file') meta.dataFiles.push(m[2]); else if (m[1] === 'report') meta.reports.push(m[2]); else if (m[1] === 'impact') meta.impacts.push(m[2]);
+    else if (m[1] === 'data_file') meta.dataFiles.push(m[2]); else if (m[1] === 'report') meta.reports.push(m[2]); else if (m[1] === 'impact') meta.impacts.push(m[2]); else if (m[1] === 'gs_report') meta.gsReports.push(m[2]);
     else if (m[1] !== 'column') meta[m[1]] = m[2];
   }
   if (!meta.config || (lines[i] || '').indexOf(COLUMNS.slice(0, 10).map(function (c) { return c[0]; }).join(',')) !== 0)
@@ -29,6 +29,6 @@ export function parsePlanCsv(text) {
     cfg.sats.forEach(function (sc) { if (sc.name === s.name) s.satCfg = sc; });
   });
   var burns = {}; cfg.sats.forEach(function (sc, k) { burns[sc.name] = cfg.burns[k].map(function (b) { return b.t; }); });
-  return { meta: meta, tt0: cfg.epoch.tt, drag: cfg.drag, srp: cfg.srp, atmosphere: cfg.atmosphere, spaceWeather: cfg.spaceWeather, burns: burns, parent: { shape: P.shape, radius: P.radius, flattening: P.flattening, mu: P.mu, omega: P.omega, frame: P.frame },
+  return { meta: meta, stations: cfg.stations, dut1: cfg.parent.dut1 || 0, tt0: cfg.epoch.tt, drag: cfg.drag, srp: cfg.srp, atmosphere: cfg.atmosphere, spaceWeather: cfg.spaceWeather, burns: burns, parent: { shape: P.shape, radius: P.radius, flattening: P.flattening, mu: P.mu, omega: P.omega, frame: P.frame },
     poleRa: +meta.parent_pole_ra_deg * D2R, poleDec: +meta.parent_pole_dec_deg * D2R, times: Float64Array.from(times), rot: Float64Array.from(rot), sats: sats };
 }

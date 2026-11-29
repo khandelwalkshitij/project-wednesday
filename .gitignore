@@ -4,3 +4,4 @@ tests/browser/out/
 validation/runs/
 validation/orekit-data/
 __pycache__/
+validation/passes/

@@ -32,7 +32,8 @@ The app's Documentation tab and the field list under its JSON box are generated 
 - **Burns:** impulsive, in LVLH (radial, along-track, cross-track) or inertial axes, applied at the exact commanded time.
 - **Inputs:** Keplerian or Cartesian states, TLEs (initial state from SGP4/SDP4, then propagated with this force model), Walker and train patterns.
 - **Checks:** energy residual after removing the work of drag, SRP and Sun and Moon gravity and the energy of burns, so the report shows pure numerical error. Jacobi integral for a uniform sphere.
-- **Outputs:** `plan.csv` ephemeris, LTAN, altitude, beta angle, eclipse and inter-satellite range charts, each exportable as CSV.
+- **Ground stations:** WGS84 stations with an elevation mask. Passes (AOS, LOS, peak elevation) are found to under 1 ms of Orekit with 60 s rows. Per-station and network statistics: passes per day, contact time and gaps.
+- **Outputs:** `plan.csv` ephemeris, LTAN, altitude, beta angle, eclipse, inter-satellite range and ground-station pass charts, each exportable as CSV.
 
 Not modelled: tesseral harmonics, JPL-grade ephemerides, penumbra, attitude. See [accuracy and limits](docs/accuracy.md).
 
@@ -45,7 +46,7 @@ src/main.js              entry point: runs each app module's init() in order
 src/core/                physics, no DOM. Runs in the browser and in Node
   constants, math, time, earth-orientation, elements, environment, parent, sun, moon,
   interp, patterns, tle, cr-schedule, config, propagator, dop853, nrlmsise00,
-  space-weather, atmosphere, plan-csv, ltan, index
+  space-weather, atmosphere, plan-csv, ltan, stations, index
 src/data/                generated tables: nutation series, TDB series, land outlines, DOP853 coefficients, Moon series, NRLMSISE-00 coefficients, space weather
 src/app/                 page logic: boot, presets, form, run, report, infotip, start
 src/viewer/              three.js globe, Mercator map, charts, docs tab, playback loop
@@ -64,7 +65,7 @@ tools/gen_tables.py      regenerates the ERFA-derived tables and test truth
 docs/                    the documentation pages, Orekit benchmark, requirement sheets, screenshot
 tools/build-docs.mjs     builds the Documentation tab and field list from docs/*.md
 tools/step-table.mjs     prints the step-size table in docs/accuracy.md
-validation/              Orekit comparison: export script, comparison script, results
+validation/              Orekit comparisons: orbits (export-runs, compare_orekit) and ground-station passes (export-passes, compare_passes)
 ```
 
 How the pieces talk:
@@ -141,6 +142,13 @@ To re-run (needs Java 11+ and Python):
 pip install orekit-jpype pyerfa jplephem de421 spaceweather numpy
 node validation/export-runs.mjs
 python3 validation/compare_orekit.py      # rewrites the table above, validation/results.json and validation/table.md
+```
+
+Ground-station passes are checked separately against Orekit's `ElevationDetector`. With 60 s rows, every AOS and LOS agrees to under 1 ms over 374 passes, with no pass missed by either side. The table and set-up are in [accuracy and limits](docs/accuracy.md#ground-station-passes).
+
+```
+node validation/export-passes.mjs
+python3 validation/compare_passes.py      # writes validation/passes-table.md and validation/passes-results.json
 ```
 
 ## Develop
