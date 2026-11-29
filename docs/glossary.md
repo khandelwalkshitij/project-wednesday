@@ -4,6 +4,7 @@ Plain-language explanations of the terms used in the app and these pages. Most c
 
 | Term | Meaning |
 |---|---|
+| AOS, LOS | Acquisition and loss of signal: when a satellite rises above, and sets below, a ground station's minimum elevation. |
 | Along-track | The direction of travel along the orbit. |
 | Ap | Geomagnetic activity index for a day; ap is the same for a 3-hour slot. Higher means a more disturbed, hotter upper atmosphere and more drag. |
 | Apogee, perigee | The highest and lowest points of an orbit. Altitudes here are above the equatorial radius. |
@@ -14,6 +15,7 @@ Plain-language explanations of the terms used in the app and these pages. Most c
 | Burn, delta-v (Δv) | A change in velocity from a thruster. Impulsive means treated as instant, a good approximation for short burns. |
 | Cd | Drag coefficient, about 2.2 for satellites. |
 | CelesTrak | A public source of orbital and space-weather data. The bundled space-weather table comes from its SW-All file. |
+| Contact time | Time a satellite spends in passes over a station, or over any station of the network. |
 | Cr | Reflectivity coefficient for solar radiation pressure: 1 absorbs all light, 2 is a mirror. |
 | Cross-track | Sideways, out of the orbit plane. |
 | Cylindrical shadow | Earth's shadow treated as a straight tube, fully on or off. The real shadow is a cone with a partial-shadow edge (penumbra) lasting a few seconds at entry and exit. |
@@ -23,14 +25,17 @@ Plain-language explanations of the terms used in the app and these pages. Most c
 | Drag | Air resistance from the thin upper atmosphere. |
 | Eccentricity (e) | How stretched an orbit is: 0 is a circle, close to 1 is a long thin ellipse. |
 | Eclipse | Time spent in Earth's shadow. It sets battery depth of discharge. |
+| Elevation, elevation mask | How high a satellite is above a station's horizon: 0° on the horizon, 90° overhead. The mask (`min_elevation_deg`) is the lowest elevation that counts, usually 5 to 10°, set by terrain, antenna and signal strength. |
 | Energy drift | With gravity only, orbital energy should stay exactly constant, so any drift is numerical error: the best overall health check. When drag, SRP or burns change the energy, their work is subtracted first. |
 | Ephemeris | A table or formula giving where solar-system bodies are over time. DE440 is JPL's current standard; this simulator uses analytic formulas instead. |
 | Epoch | A specific instant in time. |
 | ERFA | The open-source standard library for Earth orientation and time scales, derived from the IAU's SOFA. |
 | F10.7 | Solar radio flux at 10.7 cm, a proxy for how much the Sun heats the upper atmosphere. Drag swings by a factor of 10 over the solar cycle with it. |
 | Force model | The list of forces acting on the satellite. |
+| Gap | The time between the end of one pass and the start of the next. The longest gap is how long a satellite can go without contact. |
 | Geodetic | Latitude, longitude and altitude measured on the WGS84 ellipsoid, the same as GPS coordinates. |
 | GCRF, ICRF | ICRF is the international standard non-rotating frame, fixed relative to distant quasars. GCRF is the same axes centred on Earth. Same idea as J2000, but more precisely defined. |
+| Ground station | An antenna on the ground that talks to satellites when they are in view. |
 | Ground track | The path on the surface directly beneath the satellite. |
 | Inclination (i) | The tilt of the orbit from the equator. |
 | Inertial frame | A non-rotating reference frame, fixed relative to the stars. |
@@ -46,6 +51,7 @@ Plain-language explanations of the terms used in the app and these pages. Most c
 | Osculating elements | The exact instantaneous orbital elements, as opposed to averaged ones like in a TLE. |
 | Parent | The body the satellites orbit: Earth or a uniform sphere such as an asteroid. |
 | Parent rotation angle | How far the parent has spun, so the surface can be shown turning under the orbit. |
+| Pass | One period when a satellite is above a station's minimum elevation, from AOS to LOS. |
 | Pole RA/Dec, prime meridian | The direction of a body's spin axis, given like a star's sky coordinates, and how far the body has rotated at the start: where its longitude zero points. |
 | Precession, nutation | The slow wobble of Earth's spin axis. Precession alone moves it about 0.36° between 2000 and 2026, which shifts ground tracks by tens of km if ignored. |
 | Propagate | Compute a satellite's position and velocity forward in time. |
@@ -65,5 +71,6 @@ Plain-language explanations of the terms used in the app and these pages. Most c
 | TLE | Two-line element set: the standard published orbit format. |
 | Train | Satellites following each other in the same orbit, evenly spaced. |
 | True anomaly | Where the satellite is on its orbit, measured from periapsis. |
+| Visibility circle | The area on the ground from which a satellite at a given height is above the elevation mask. On the map it is drawn around each station for the selected satellite: when the ground track crosses it, there is a pass. |
 | Walker pattern | The standard constellation layout, written i: T/P/F. T total satellites in P orbital planes, with phasing F between neighbouring planes. Example: 53°: 24/3/1. |
 | WGS84 | The standard Earth shape used by GPS. |
