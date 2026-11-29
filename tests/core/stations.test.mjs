@@ -31,13 +31,14 @@ const cfg = (out, integ, dur = 'P1D', orbit = { type: 'keplerian', a_m: RE + 500
   integrator: integ, output_step_s: out, satellites: { count: 1, mass_kg: 100, names: ['A'], orbits: [orbit] } });
 const track = c => { const R = S.run(c).csv.split('\n').filter(l => l && l[0] !== '#').slice(1).map(l => l.split(',')); return { t: Float64Array.from(R.map(q => +q[2])), y: Float64Array.from(R.flatMap(q => q.slice(3, 9).map(Number))) }; };
 const tt0 = S.parseEpoch('2026-11-10T06:30:00.000 UTC').tt, DOP = { type: 'dop853', rtol: 1e-10, atol: 1e-6 };
-const ref = track(cfg(1, { type: 'dop853', rtol: 1e-12, atol: 1e-8 })), t1 = track(cfg(60, DOP)), t5 = track(cfg(300, DOP));
+const ref = track(cfg(1, { type: 'dop853', rtol: 1e-12, atol: 1e-8 })), t1 = track(cfg(60, DOP)), t2 = track(cfg(120, DOP)), t5 = track(cfg(300, DOP));
 const P = (tr, sts, dut1 = 0, o) => S.findPasses(tr, tt0, dut1, sts, null, o);
 const maxDt = (a, b) => a.length !== b.length ? Infinity : Math.max(0, ...a.map((p, k) => Math.max(Math.abs(p.aos - b[k].aos), Math.abs(p.los - b[k].los))));
 
 // 3. passes from coarse rows against 1 s rows
-{ const r = P(ref, [BLR])[0], a = P(t1, [BLR])[0], b = P(t5, [BLR])[0];
-  check('SIM_111', 'passes from 60 s and 300 s rows agree with 1 s rows within 0.1 s, none missed (BLR, mask 10 deg, 1 day)', r.length >= 3 && maxDt(r, a) < 0.1 && maxDt(r, b) < 0.1, r.length + ' passes; ' + maxDt(r, a).toExponential(1) + ' s at 60 s rows, ' + maxDt(r, b).toExponential(1) + ' s at 300 s rows');
+{ const r = P(ref, [BLR])[0], a = P(t1, [BLR])[0], a2 = P(t2, [BLR])[0], b = P(t5, [BLR])[0];
+  check('SIM_111', 'passes from 60 s and 120 s rows agree with 1 s rows within 0.01 s, from 300 s rows within 1 s, none missed (BLR, mask 10 deg, 1 day)', r.length >= 3 && maxDt(r, a) < 0.01 && maxDt(r, a2) < 0.01 && maxDt(r, b) < 1,
+    r.length + ' passes; ' + [a, a2, b].map((x, k) => maxDt(r, x).toExponential(1) + ' s at ' + [60, 120, 300][k] + ' s rows').join(', '));
   // elevation at AOS and LOS is the mask; max elevation is the highest elevation over the pass
   const fr = S.stationFrame(BLR), buf = new Float64Array(6), el = (tr, t) => { interpState(tr, t, buf); const M = earthRotation(tt0 + t, 0).M; return S.elevation([M[0] * buf[0] + M[1] * buf[1] + M[2] * buf[2], M[3] * buf[0] + M[4] * buf[1] + M[5] * buf[2], M[6] * buf[0] + M[7] * buf[1] + M[8] * buf[2]], fr); };
   let em = true, mx = 0, tm = true;

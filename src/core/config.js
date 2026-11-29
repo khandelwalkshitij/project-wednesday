@@ -250,7 +250,7 @@ export function normalizeConfig(raw) {
     if (nSteps * c.sats.length > LIMITS.maxSatSteps) E.push('integrator.time_step_s: run needs ' + nSteps * c.sats.length + ' satellite-steps (limit ' + LIMITS.maxSatSteps + '). Increase the step or shorten the run');
     if (c.atmosphere === 'nrlmsise00' && c.epoch && c.duration > 0) spaceWeatherNotes(utcNominal(c.epoch.tt), utcNominal(c.epoch.tt + c.duration), c.spaceWeather).forEach(function (w) { W.push(w); });
     if (c.stations.length) {
-      if (c.outStep > 300) W.push('output_step_s is ' + c.outStep + ' s: pass times (AOS, LOS) are found on the output rows and are good to about 0.1 s only for output_step_s up to 300 s. Use a smaller output step for precise pass times.');
+      if (c.outStep > 300) W.push('output_step_s is ' + c.outStep + ' s: pass times (AOS, LOS) are found on the output rows: about 1 ms at 60 s, up to 0.3 s at 300 s, and worse above. Use a smaller output step for precise pass times.');
       if (c.duration < 86400) W.push('The run is ' + (c.duration / 3600).toFixed(1) + ' h long: pass statistics are per day and are noisy over less than a day. Use a run of a day or more, ideally several.');
     }
     c.nSteps = nSteps; c.nOut = nOut; c.warnings = W;

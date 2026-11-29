@@ -362,7 +362,7 @@ A list of up to 50 stations on the Earth. For every satellite and station the ru
 
 **Elevation** is the geometric angle of the satellite above the station's horizontal plane (perpendicular to the ellipsoid normal at the station): 0° on the horizon, 90° overhead. There is no refraction (a real satellite at the horizon appears about 0.5° higher), no terrain mask and no antenna model. The station is placed in the Earth-fixed frame from its geodetic coordinates and turned with the same Earth orientation as the rest of the run, including `earth_orientation.dut1_s`.
 
-**Pass times** are found on the satellite's output rows, as eclipse events are: the trajectory is interpolated between rows, and each crossing of the mask is bisected to 0.1 ms. The interpolation limits the accuracy: against rows written every second, passes from 60 s rows agree to under 1 ms, and from 300 s rows to 0.1 s. Above `output_step_s` = 300 the run warns. Each pass also records its maximum elevation and when it happens. A pass cut off by the start or end of the run is marked open. A grazing pass, one whose peak is only just above the mask and lasts a few seconds, is found too.
+**Pass times** are found on the satellite's output rows, as eclipse events are: the trajectory is interpolated between rows, and each crossing of the mask is bisected to 0.1 ms. The interpolation limits the accuracy: passes from 60 s rows agree with Orekit's to under 1 ms, and from 300 s rows to about 0.3 s ([accuracy and limits](accuracy.md#ground-station-passes)). Above `output_step_s` = 300 the run warns. Each pass also records its maximum elevation and when it happens. A pass cut off by the start or end of the run is marked open. A grazing pass, one whose peak is only just above the mask and lasts a few seconds, is found too.
 
 **Statistics** are reported per satellite per station, and for the satellite with any station (overlapping passes merged into one window):
 
@@ -410,7 +410,7 @@ These do not stop a run:
 - **High eccentricity:** e above 0.85 with RK4, where a small step is needed at periapsis.
 - **Near-equatorial orbit:** inclination within 0.05° of the equator, where the ascending node and LTAN are undefined.
 - **Space weather:** with NRLMSISE-00, when any part of the run uses CelesTrak's predictions or the defaults rather than measured values.
-- **Pass times:** with ground stations, an `output_step_s` above 300 s, where pass times are no longer good to 0.1 s.
+- **Pass times:** with ground stations, an `output_step_s` above 300 s, where pass times can be off by more than 0.3 s.
 - **Short run:** with ground stations, a run under a day, where per-day pass statistics are noisy.
 
 ## plan.csv reference
