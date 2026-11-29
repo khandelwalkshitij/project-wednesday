@@ -81,5 +81,36 @@ const maxDt = (a, b) => a.length !== b.length ? Infinity : Math.max(0, ...a.map(
 { const res = S.allPasses([ref], tt0, 0, [BLR, stn('DEL', 28.6, 77.2, 220, 10)], { dt: 20 })[0], one = P(ref, [BLR])[0];
   check('SIM_112', 'allPasses returns per-station passes with statistics and a network entry', res.byStation.length === 2 && res.byStation[0].station === 'BLR' && maxDt(res.byStation[0].passes, one) < 1e-9 && res.network.passes.length >= one.length && res.network.stats.contactS >= res.byStation[0].stats.contactS - 1e-9); }
 
+// 10. config: ground_stations validation (SIM_108)
+const errOf = c => { try { S.normalizeConfig(c); return ''; } catch (e) { return e.message; } };
+const gcfg = (gs, over = {}) => ({ ...cfg(60, DOP, 'P2D'), ground_stations: gs, ...over });
+{ const ok = { name: 'BLR', lat_deg: 12.97, lon_deg: 77.59 }, c = S.normalizeConfig(gcfg([ok, { name: 'X', lat_deg: -90, lon_deg: 359.9, alt_m: -300, min_elevation_deg: 0 }]));
+  check('SIM_108', 'a station takes alt_m 0 and a 10 deg mask by default; names are kept, angles become radians', c.stations.length === 2 && c.stations[0].alt === 0 && Math.abs(c.stations[0].mask - 10 * D) < 1e-15 && c.stations[0].name === 'BLR' && Math.abs(c.stations[0].lat - 12.97 * D) < 1e-15 && c.stations[1].mask === 0);
+  const e1 = errOf(gcfg([ok, { ...ok, name: 'B', lat_deg: 91 }])), e2 = errOf(gcfg([{ ...ok, bogus: 1 }])), e3 = errOf(gcfg([ok, { ...ok }])), e4 = errOf(gcfg([{ name: 'a,b', lat_deg: 0, lon_deg: 0 }])), e5 = errOf(gcfg([{ name: 'N', lon_deg: 0 }])),
+    e6 = errOf(gcfg([{ ...ok, min_elevation_deg: 90 }])), e7 = errOf(gcfg([{ ...ok, min_elevation_deg: -1 }])), e8 = errOf(gcfg([{ ...ok, alt_m: 'high' }])), e9 = errOf(gcfg('BLR')), e10 = errOf(gcfg(Array.from({ length: 51 }, (_, k) => ({ name: 'S' + k, lat_deg: 0, lon_deg: k }))));
+  check('SIM_108', 'every bad field is reported by its path', /ground_stations\[1\]\.lat_deg: must be at most 90/.test(e1) && /ground_stations\[0\]\.bogus: unknown field/.test(e2) && /ground_stations\[1\]\.name: duplicate name "BLR"/.test(e3) && /ground_stations\[0\]\.name: must be non-empty text/.test(e4) &&
+    /ground_stations\[0\]\.lat_deg: must be a number/.test(e5) && /ground_stations\[0\]\.min_elevation_deg: must be less than 90/.test(e6) && /ground_stations\[0\]\.min_elevation_deg: must be at least 0/.test(e7) && /ground_stations\[0\]\.alt_m: must be a number/.test(e8) && /ground_stations: must be a list/.test(e9) && /at most 50 stations/.test(e10),
+    [e1, e2, e5].map(e => e.split('\n')[0]).join(' | '));
+  const sph = gcfg([ok]); sph.parent = { shape: 'sphere_uniform', radius_m: 6371000, density_kg_m3: 5514, rotation: { spin_period_s: 86164, pole_ra_deg: 0, pole_dec_deg: 90, prime_meridian_deg: 0 } };
+  check('SIM_108', 'a sphere_uniform parent is rejected', /ground_stations: only available for parent\.shape "earth_default"/.test(errOf(sph)));
+  const w1 = S.normalizeConfig(gcfg([ok], { output_step_s: 600 })).warnings, w2 = S.normalizeConfig({ ...gcfg([ok]), duration: 'PT6H' }).warnings, w3 = S.normalizeConfig(gcfg([ok])).warnings;
+  check('SIM_110', 'warns when output_step_s is above 300 s, and when the run is under a day; neither for 60 s rows over 2 days', w1.some(w => /pass times.*300 s/.test(w)) && w2.some(w => /per day and are noisy/.test(w)) && !w3.length, w1.concat(w2).map(w => w.slice(0, 50)).join(' | ')); }
+
+// 11. the run: report keys, plan.csv round trip, both integrators
+{ const gs = [{ name: 'BLR', lat_deg: 12.97, lon_deg: 77.59, alt_m: 920 }, { name: 'DEL', lat_deg: 28.6, lon_deg: 77.2, alt_m: 220, min_elevation_deg: 5 }];
+  const c = { ...cfg(60, DOP, 'P2D'), ground_stations: gs }, r = S.run(c), plan = S.parsePlanCsv(r.csv), viewer = S.allPasses(plan.sats, plan.tt0, plan.dut1, plan.stations)[0];
+  const rep = r.csv.split('\n').find(l => l.startsWith('# report:')), g = r.csv.split('\n').filter(l => l.startsWith('# gs_report:')), n = r.passes[0].network.stats;
+  const val = (line, k) => { const m = new RegExp('; ' + k + '=([^;]+)').exec(line); return m ? m[1] : null; };
+  check('SIM_114', 'plan.csv carries network keys on the report line and one gs_report line per station', ['gs_passes', 'gs_passes_per_day', 'gs_contact_s_per_day', 'gs_mean_gap_s', 'gs_max_gap_s'].every(k => val(rep, k) !== null) && g.length === 2 && /station=BLR/.test(g[0]) && /station=DEL/.test(g[1]) && plan.meta.gsReports.length === 2,
+    rep.slice(rep.indexOf('gs_passes')).slice(0, 110));
+  check('SIM_114', 'the header values equal what the viewer finds from the saved rows (to the header\'s rounding)', +val(rep, 'gs_passes') === viewer.network.stats.passes && Math.abs(+val(rep, 'gs_contact_s_per_day') - viewer.network.stats.contactPerDayS) < 0.01 &&
+    Math.abs(+val(g[0], 'passes_per_day') - viewer.byStation[0].stats.perDay) < 1e-4 && Math.abs(+val(g[0], 'max_elev_deg') - viewer.byStation[0].stats.maxElDeg) < 1e-3 && maxDt(r.passes[0].byStation[0].passes, viewer.byStation[0].passes) < 1e-3,
+    'network ' + n.passes + ' passes, ' + n.contactPerDayS.toFixed(0) + ' s/day');
+  const rk = S.run({ ...cfg(60, { type: 'rk4', time_step_s: 10 }, 'P2D'), ground_stations: gs }).passes[0].byStation[0].passes;
+  check('SIM_111', 'RK4 and DOP853 runs give the same passes within 0.05 s (the rows are collected on both paths)', maxDt(rk, r.passes[0].byStation[0].passes) < 0.05, maxDt(rk, r.passes[0].byStation[0].passes).toExponential(1) + ' s');
+  const none = S.run(cfg(60, DOP, 'PT3H')); check('SIM_114', 'a run without ground_stations has no gs keys and no pass data', !/gs_/.test(none.csv) && none.passes === null);
+  const re = S.run({ ...cfg(60, DOP, 'P1D'), ground_stations: gs, force_model: { drag: true }, satellites: { count: 1, mass_kg: 5, cd: 2.2, area_m2: 4, names: ['A'], orbits: [{ type: 'keplerian', a_m: RE + 190e3, e: 0, i_deg: 51.6, raan_deg: 10, argp_deg: 0, ta_deg: 0 }] } });
+  check('SIM_111', 'a satellite that re-enters mid-run is handled: its window ends at re-entry and passes up to then are found', !!re.report[0].impact && re.passes[0].byStation[0].stats.windowS < 86400 && re.passes[0].byStation[0].stats.windowS > 0, 'window ' + (re.passes[0].byStation[0].stats.windowS / 3600).toFixed(2) + ' h'); }
+
 if (fails) { console.log('\n' + fails + ' check(s) failed'); process.exit(1); }
 console.log('\nall passed');
