@@ -115,7 +115,7 @@ export function renderForm() {
   // parent
   kids = [row([lab('Body', selIn([['earth_default', 'Earth (WGS84, J2 to J4)'], ['sphere_uniform', 'Uniform sphere']], earth ? 'earth_default' : 'sphere_uniform', function (v) {
     if (v === 'earth_default') c.parent = { shape: 'earth_default' };
-    else { c.parent = { shape: 'sphere_uniform', radius_m: 250, density_kg_m3: 1900, rotation: { spin_period_s: 15480, pole_ra_deg: 0, pole_dec_deg: 90, prime_meridian_deg: 0 } }; delete c.force_model; delete c.earth_orientation; }
+    else { c.parent = { shape: 'sphere_uniform', radius_m: 250, density_kg_m3: 1900, rotation: { spin_period_s: 15480, pole_ra_deg: 0, pole_dec_deg: 90, prime_meridian_deg: 0 } }; delete c.force_model; delete c.earth_orientation; delete c.ground_stations; }
     commit(true);
   }))])];
   if (!earth) {
@@ -286,6 +286,27 @@ export function renderForm() {
     }), earth ? btn('Import TLE…', tleDialog) : null]));
   }
   formRoot.appendChild(grp('Satellites', kids, '<b>Satellites &amp; Spacecraft Parameters Advice</b><br>• <b>Mass</b>: Spacecraft mass in kg (up to 10,000 kg).<br>• <b>Aerodynamic &amp; Optical Properties</b> (active when corresponding force is enabled):<br>&nbsp;&nbsp;– <b>Cd</b>: Drag coefficient (typically 2.2 in LEO).<br>&nbsp;&nbsp;– <b>Cr</b>: Radiation pressure coefficient (1.0 = total absorption, 2.0 = specular reflection).<br>&nbsp;&nbsp;– <b>Area</b>: Cross-sectional projected area in m².<br>• <b>Time-Varying Cr</b>: In <b>Edit config as JSON</b>, an epoch schedule can be supplied, e.g. <code>"cr": [[0, 2.0], [86400, 1.4]]</code>.<br>• <b>Orbits</b>: Enter Keplerian elements (a in km, e, i, RAAN, &omega;, &nu;) or import a TLE.'));
+  // ground stations (Earth only)
+  if (earth) {
+    var gsl = Array.isArray(c.ground_stations) ? c.ground_stations : []; kids = [];
+    if (gsl.length) {
+      var gt = mk('table'), gh = mk('tr'); ['Name', 'Latitude (°)', 'Longitude (°)', 'Altitude (m)', 'Min elevation (°)', ''].forEach(function (h) { gh.appendChild(mk('th', { text: h })); }); gt.appendChild(mk('thead', {}, [gh]));
+      var gb = mk('tbody'); gt.appendChild(gb);
+      gsl.forEach(function (g, j) {
+        var tr = mk('tr'), td = function (k) { tr.appendChild(mk('td', {}, [k])); };
+        td(txtIn(String(g.name === undefined ? '' : g.name), function (v) { g.name = v; commit(); }, 90));
+        td(numIn(g, 'lat_deg', { w: 62 })); td(numIn(g, 'lon_deg', { w: 62 })); td(numIn(g, 'alt_m', { w: 56, def: 0 })); td(numIn(g, 'min_elevation_deg', { w: 46, def: 10 }));
+        td(btn('×', function () { gsl.splice(j, 1); if (!gsl.length) delete c.ground_stations; commit(true); }, 'mini')); tr.lastChild.firstChild.title = 'Remove this station'; gb.appendChild(tr);
+      });
+      kids.push(mk('div', { cls: 'grid' }, [gt]));
+    }
+    kids.push(row([btn('Add station', function () {
+      if (!Array.isArray(c.ground_stations)) c.ground_stations = [];
+      var n = c.ground_stations.length + 1, nm; do { nm = 'GS-' + n++; } while (c.ground_stations.some(function (g) { return g.name === nm; }));
+      c.ground_stations.push({ name: nm, lat_deg: 0, lon_deg: 0, alt_m: 0, min_elevation_deg: 10 }); commit(true);
+    })]));
+    formRoot.appendChild(grp('Ground stations', kids, '<b>Ground Stations Advice</b><br>• <b>Latitude / Longitude</b>: geodetic degrees, east positive.<br>• <b>Altitude</b>: metres above the WGS84 ellipsoid.<br>• <b>Min elevation</b>: a pass is the time the satellite is at or above this angle over the horizon (default 10°).<br><br>Passes are listed under the run report, drawn on the <b>Passes</b> tab and the map, and summarised in plan.csv. Use output steps of 300 s or less for pass times good to 0.1 s.'));
+  }
   // manoeuvres
   var mans = Array.isArray(c.maneuvers) ? c.maneuvers : [], nm2 = satNames(c); kids = [];
   if (mans.length) {

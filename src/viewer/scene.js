@@ -24,7 +24,7 @@ export var globe;
 
 export var spin;
 
-export var impactMarks;
+export var impactMarks, stationMarks;
 
 export var satGroup;
 
@@ -120,6 +120,9 @@ export function init() {
 
   impactMarks = new T.Group();
   body.add(impactMarks);
+
+  stationMarks = new T.Group();       // ground stations, fixed in the body-fixed frame
+  body.add(stationMarks);
 
   satGroup = new T.Group();
   icrf.add(satGroup);

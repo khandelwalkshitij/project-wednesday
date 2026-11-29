@@ -73,6 +73,20 @@ async function suite(browser, url, tag) {
   for (let i = 1; i < nPre; i++) { await page.selectOption('#preset', { index: i }); await page.waitForFunction(() => !document.getElementById('run').disabled, null, { timeout: 120000 }); }
   check(tag + ': every preset runs', (await page.$eval('#errors', e => e.hidden)), nPre - 1 + ' presets');
 
+  // ground stations: markers, pass table, Passes tab, CSV, form
+  await page.selectOption('#preset', { label: 'Earth: ground stations, three days of passes' });
+  await page.waitForFunction(() => !document.getElementById('run').disabled && !document.getElementById('passBox').hidden && [...document.querySelectorAll('#labels span')].some(e => e.textContent === 'SVALBARD'), null, { timeout: 120000 });
+  const gsRows = await page.$$eval('#passTable tbody tr', r => r.length), gsTxt = await page.$eval('#passSummary', e => e.textContent);
+  await page.click('[role=tab][data-v=globe]'); await page.waitForTimeout(400);
+  const labs = await page.$$eval('#labels span', e => e.map(x => x.textContent));
+  await page.click('[role=tab][data-v=map]'); await page.waitForTimeout(400); await shot(page, OUT + '/' + tag + '-stations-map.png');
+  await page.click('[role=tab][data-v=passes]'); await page.waitForTimeout(400); await shot(page, OUT + '/' + tag + '-passes.png');
+  const [gdl] = await Promise.all([page.waitForEvent('download'), page.click('#saveChart')]); const gp = OUT + '/' + tag + '-' + gdl.suggestedFilename(); await gdl.saveAs(gp); const gl = fs.readFileSync(gp, 'utf8').split('\n');
+  check(tag + ': ground stations: pass table, Passes CSV and station labels', gsRows > 10 && /passes/.test(gsTxt) && gl[0].startsWith('sat_name,station,aos_utc,los_utc') && gl.length - 2 >= gsRows && ['BLR', 'SVALBARD', 'PERTH'].every(n => labs.includes(n)), gsRows + ' table rows, ' + (gl.length - 2) + ' CSV rows');
+  await page.click('[role=tab][data-v=globe]'); await page.click('text=Add station'); await page.waitForTimeout(200);
+  const gcfg = JSON.parse(await page.inputValue('#config')); await page.click('#run'); await page.waitForFunction(() => !document.getElementById('run').disabled); await page.waitForTimeout(200);
+  check(tag + ': ground stations: Add station writes ground_stations and the run is valid', gcfg.ground_stations.length === 4 && gcfg.ground_stations[3].name === 'GS-4' && (await page.$eval('#errors', e => e.hidden)), gcfg.ground_stations.length + ' stations');
+
   // narrow screen
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300); await shot(page, OUT + '/' + tag + '-mobile.png');
   check(tag + ': no horizontal scroll at phone width', !(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)));

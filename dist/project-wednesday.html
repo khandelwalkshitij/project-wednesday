@@ -131,6 +131,10 @@ td:last-child { white-space: normal; min-width: 96px; }
 .ok { color: var(--good); } .warn { color: var(--bad); }
 .dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1px solid #000; }
 
+#passBox summary { cursor: pointer; margin-top: 6px; }
+#passTable tbody tr { cursor: pointer; }
+#passTable tbody tr:hover td { background: #000080; color: #fff; }
+
 /* 3D globe, map and chart area, overlays and transport bar. */
 /* 3D viewport */
 #stage { position: relative; overflow: hidden; background: #000; min-height: 0; border: 2px solid; border-color: var(--sh) var(--hi) var(--hi) var(--sh); }
@@ -280,6 +284,7 @@ a.doclink { font-size: 0.92em; }
           <dt><code>satellites.orbits[ ]</code></dt><dd>One per satellite: <code>"keplerian"</code>, <code>"cartesian"</code> or <code>"tle"</code>, each able to override <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>. <a href="#config-reference--orbits" data-doc>Details</a></dd>
           <dt><code>satellites.pattern</code></dt><dd>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></dd>
           <dt><code>maneuvers[ ]</code></dt><dd>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></dd>
+          <dt><code>ground_stations[ ]</code></dt><dd>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></dd>
           <dt>More</dt><dd>Every field, with examples, and the plan.csv format: <a href="#config-reference" data-doc>Documentation tab, Config reference</a>.</dd>
           <!-- config-fields:end -->
         </dl>
@@ -290,6 +295,11 @@ a.doclink { font-size: 0.92em; }
       <h2>Run report <span class="info-btn" tabindex="0" role="button" aria-label="Report Help" data-tip="<b>Run Report &amp; Ephemeris</b><br>Inspect post-run validation metrics. <b>Energy drift</b> reports relative numerical conservation (&lt;1e-8 displayed in green). Shows orbital period, perigee/apogee altitudes, LTAN nodal drift rate, and re-entry/impact timestamps. Click <b>Download plan.csv</b> to export the full ephemeris dataset.">?</span></h2>
       <p id="summary" class="muted">No run yet.</p>
       <div class="tablewrap"><table id="report" hidden><thead><tr></tr></thead><tbody></tbody></table></div>
+      <details id="passBox" hidden>
+        <summary>Ground-station passes</summary>
+        <p id="passSummary" class="muted"></p>
+        <div class="tablewrap"><table id="passTable"><thead><tr><th>Station</th><th>AOS</th><th>LOS</th><th>Length</th><th>Max el.</th></tr></thead><tbody></tbody></table></div>
+      </details>
       <div class="row">
         <button id="saveCsv" disabled>Download plan.csv</button>
         <button id="loadCsv">Open plan.csv</button>
@@ -302,7 +312,7 @@ a.doclink { font-size: 0.92em; }
 
   <div id="right">
   <div class="tabs" role="tablist" aria-label="View">
-    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
+    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
   </div>
   <main id="stage">
     <canvas id="gl" aria-label="3D view of the parent body and satellites"></canvas>
@@ -2703,7 +2713,7 @@ a.doclink { font-size: 0.92em; }
       return E.length === n0;
     }
     if (!isObj(raw)) throw new ConfigError(["config: must be a JSON object"]);
-    keys(raw, ["parent", "earth_orientation", "start_epoch", "duration", "end_epoch", "integrator", "output_step_s", "satellites", "force_model", "maneuvers"], "");
+    keys(raw, ["parent", "earth_orientation", "start_epoch", "duration", "end_epoch", "integrator", "output_step_s", "satellites", "force_model", "maneuvers", "ground_stations"], "");
     var c = {}, pr = raw.parent;
     if (!isObj(pr)) E.push("parent: required object");
     else if (pr.shape === "custom") E.push('parent.shape: "custom" (mesh parent, SIM_004)' + NOT_BASELINE);
@@ -2898,6 +2908,30 @@ a.doclink { font-size: 0.92em; }
         c.sats.push({ name: names[i2], mass: mi, cd: ci, cr: cri, area: ai, state: st2 });
       });
     }
+    c.stations = [];
+    if (raw.ground_stations !== void 0) {
+      var gsl = raw.ground_stations, gnames = [];
+      if (c.parent && c.parent.shape !== "earth_default") E.push('ground_stations: only available for parent.shape "earth_default"');
+      else if (!Array.isArray(gsl)) E.push('ground_stations: must be a list of stations such as {"name": "BLR", "lat_deg": 12.97, "lon_deg": 77.59}');
+      else {
+        if (gsl.length > 50) E.push("ground_stations: at most 50 stations (found " + gsl.length + ")");
+        gsl.forEach(function(g, j) {
+          var p = "ground_stations[" + j + "]";
+          if (!isObj(g)) {
+            E.push(p + ": must be an object with name, lat_deg, lon_deg");
+            return;
+          }
+          keys(g, ["name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"], p);
+          var nm = g.name;
+          if (typeof nm !== "string" || !nm.trim() || /[,"\n\r#;=]/.test(nm)) E.push(p + ".name: must be non-empty text without commas, quotes, #, ; or =");
+          else if (gnames.indexOf(nm.trim()) >= 0) E.push(p + '.name: duplicate name "' + nm.trim() + '"');
+          else gnames.push(nm.trim());
+          var lat = num2(g, "lat_deg", p, { min: -90, max: 90 }), lon = num2(g, "lon_deg", p, { min: -180, max: 360 });
+          var alt = g.alt_m === void 0 ? 0 : num2(g, "alt_m", p, { min: -500, max: 2e4 }), mk2 = g.min_elevation_deg === void 0 ? 10 : num2(g, "min_elevation_deg", p, { min: 0, lt: 90 });
+          c.stations.push({ name: typeof nm === "string" ? nm.trim() : "", lat: lat * D2R, lon: lon * D2R, alt, mask: mk2 * D2R });
+        });
+      }
+    }
     c.burns = c.sats.map(function() {
       return [];
     });
@@ -2970,6 +3004,10 @@ a.doclink { font-size: 0.92em; }
       if (c.atmosphere === "nrlmsise00" && c.epoch && c.duration > 0) spaceWeatherNotes(utcNominal(c.epoch.tt), utcNominal(c.epoch.tt + c.duration), c.spaceWeather).forEach(function(w) {
         W.push(w);
       });
+      if (c.stations.length) {
+        if (c.outStep > 300) W.push("output_step_s is " + c.outStep + " s: pass times (AOS, LOS) are found on the output rows and are good to about 0.1 s only for output_step_s up to 300 s. Use a smaller output step for precise pass times.");
+        if (c.duration < 86400) W.push("The run is " + (c.duration / 3600).toFixed(1) + " h long: pass statistics are per day and are noisy over less than a day. Use a run of a day or more, ideally several.");
+      }
       c.nSteps = nSteps;
       c.nOut = nOut;
       c.warnings = W;
@@ -3862,6 +3900,188 @@ a.doclink { font-size: 0.92em; }
     return mvec(m, [r * cb * Math.cos(el2), r * cb * Math.sin(el2), r * Math.sin(b)]);
   }
 
+  // src/core/stations.js
+  function stationFrame(st2) {
+    var a = EARTH.a, e2 = EARTH.f * (2 - EARTH.f), sp = Math.sin(st2.lat), cp = Math.cos(st2.lat), sl = Math.sin(st2.lon), cl = Math.cos(st2.lon), N = a / Math.sqrt(1 - e2 * sp * sp);
+    return { ecef: [(N + st2.alt) * cp * cl, (N + st2.alt) * cp * sl, (N * (1 - e2) + st2.alt) * sp], up: [cp * cl, cp * sl, sp], east: [-sl, cl, 0], north: [-sp * cl, -sp * sl, cp] };
+  }
+  function elevation(r, fr) {
+    var dx = r[0] - fr.ecef[0], dy = r[1] - fr.ecef[1], dz = r[2] - fr.ecef[2], d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return Math.asin(Math.max(-1, Math.min(1, (dx * fr.up[0] + dy * fr.up[1] + dz * fr.up[2]) / d)));
+  }
+  function coverageAngle(h, eps, R) {
+    R = R || 63710088e-1;
+    return Math.acos(Math.min(1, R * Math.cos(eps) / (R + h))) - eps;
+  }
+  function makeRotGrid(tt0, dut1, T2, ds) {
+    var n = Math.ceil(T2 / ds) + 2, M = new Float64Array(9 * n), k, m, q;
+    for (k = 0; k < n; k++) {
+      m = earthRotation(tt0 + k * ds, dut1).M;
+      for (q = 0; q < 9; q++) M[9 * k + q] = m[q];
+    }
+    return { ds, n, M };
+  }
+  var BIS_TOL = 1e-4;
+  var GRAZE_MARGIN = 5 * Math.PI / 180;
+  function rotate(M, o, v) {
+    return [M[o] * v[0] + M[o + 1] * v[1] + M[o + 2] * v[2], M[o + 3] * v[0] + M[o + 4] * v[1] + M[o + 5] * v[2], M[o + 6] * v[0] + M[o + 7] * v[1] + M[o + 8] * v[2]];
+  }
+  function findPasses(track, tt0, dut1, stations, grid, opts) {
+    var n = track.t.length, S2 = stations.length, out = [], fr = stations.map(stationFrame), buf = new Float64Array(6), j;
+    for (j = 0; j < S2; j++) out.push([]);
+    if (n < 2 || !S2) return out;
+    var ds = opts && opts.dt || grid && grid.ds || 20, tEnd = track.t[n - 1], t0 = track.t[0], useGrid = !!grid && grid.ds === ds && t0 === 0;
+    function elAt(t2, j5) {
+      interpState(track, t2, buf);
+      var M = earthRotation(tt0 + t2, dut1).M;
+      return elevation(rotate(M, 0, buf), fr[j5]);
+    }
+    function bisect(a, b, j5, rising) {
+      var mask2 = stations[j5].mask;
+      while (b - a > BIS_TOL) {
+        var m = (a + b) / 2;
+        if (elAt(m, j5) >= mask2 === rising) b = m;
+        else a = m;
+      }
+      return (a + b) / 2;
+    }
+    function peak(a, b, j5) {
+      var g = 0.6180339887498949, c = b - g * (b - a), d = a + g * (b - a), fc = elAt(c, j5), fd = elAt(d, j5);
+      for (var i = 0; i < 40; i++) {
+        if (fc < fd) {
+          a = c;
+          c = d;
+          fc = fd;
+          d = a + g * (b - a);
+          fd = elAt(d, j5);
+        } else {
+          b = d;
+          d = c;
+          fd = fc;
+          c = b - g * (b - a);
+          fc = elAt(c, j5);
+        }
+      }
+      var t2 = (a + b) / 2;
+      return { t: t2, el: elAt(t2, j5) };
+    }
+    var above = new Array(S2), e1 = new Float64Array(S2), e2 = new Float64Array(S2), cur = new Array(S2), k, t, tPrev = t0, tPrev2 = t0, rI, e;
+    function finish(j5, p, los, openEnd) {
+      var lo = Math.max(p.aos, p.bt - ds), hi = Math.min(los, p.bt + ds), pk2 = hi > lo ? peak(lo, hi, j5) : { t: p.bt, el: p.be };
+      if (p.be > pk2.el) pk2 = { t: p.bt, el: p.be };
+      out[j5].push({ aos: p.aos, los, tMax: pk2.t, maxEl: pk2.el * R2D, openStart: p.openStart, openEnd });
+    }
+    var K = Math.ceil((tEnd - t0) / ds);
+    for (k = 0; k <= K; k++) {
+      t = Math.min(t0 + k * ds, tEnd);
+      interpState(track, t, buf);
+      rI = useGrid && t === k * ds && k < grid.n ? rotate(grid.M, 9 * k, buf) : rotate(earthRotation(tt0 + t, dut1).M, 0, buf);
+      for (j = 0; j < S2; j++) {
+        e = elevation(rI, fr[j]);
+        var mask = stations[j].mask, ab = e >= mask;
+        if (k === 0) {
+          above[j] = ab;
+          if (ab) cur[j] = { aos: t, openStart: true, bt: t, be: e };
+          e1[j] = e;
+          e2[j] = e;
+          continue;
+        }
+        if (ab && !above[j]) cur[j] = { aos: bisect(tPrev, t, j, true), openStart: false, bt: t, be: e };
+        else if (!ab && above[j]) {
+          finish(j, cur[j], bisect(tPrev, t, j, false), false);
+          cur[j] = null;
+        } else if (ab && e > cur[j].be) {
+          cur[j].bt = t;
+          cur[j].be = e;
+        } else if (!ab && !above[j] && k >= 2 && e1[j] >= e2[j] && e1[j] >= e && e1[j] > mask - GRAZE_MARGIN) {
+          var pk = peak(tPrev2, t, j);
+          if (pk.el >= mask) {
+            finish(j, { aos: bisect(tPrev2, pk.t, j, true), openStart: false, bt: pk.t, be: pk.el }, bisect(pk.t, t, j, false), false);
+          }
+        }
+        above[j] = ab;
+        e2[j] = e1[j];
+        e1[j] = e;
+      }
+      tPrev2 = tPrev;
+      tPrev = t;
+    }
+    for (j = 0; j < S2; j++) if (cur[j]) finish(j, cur[j], tEnd, true);
+    return out;
+  }
+  function mergePasses(lists) {
+    var all = [], out = [], cur = null, i;
+    lists.forEach(function(L) {
+      L.forEach(function(p3) {
+        all.push(p3);
+      });
+    });
+    all.sort(function(a, b) {
+      return a.aos - b.aos;
+    });
+    for (i = 0; i < all.length; i++) {
+      var p = all[i];
+      if (cur && p.aos <= cur.los) {
+        if (p.los > cur.los) {
+          cur.los = p.los;
+          cur.openEnd = p.openEnd;
+        }
+        if (p.maxEl > cur.maxEl) {
+          cur.maxEl = p.maxEl;
+          cur.tMax = p.tMax;
+        }
+      } else {
+        cur = { aos: p.aos, los: p.los, tMax: p.tMax, maxEl: p.maxEl, openStart: p.openStart, openEnd: p.openEnd };
+        out.push(cur);
+      }
+    }
+    return out;
+  }
+  function passStats(passes, t0, t1) {
+    var win = t1 - t0, days = win / 86400, counted = 0, contact = 0, complete = 0, completeDur = 0, gaps = 0, gapSum = 0, gapMax = 0, best = null, i;
+    for (i = 0; i < passes.length; i++) {
+      var p = passes[i], d = p.los - p.aos;
+      if (!p.openStart) counted++;
+      contact += d;
+      if (!p.openStart && !p.openEnd) {
+        complete++;
+        completeDur += d;
+      }
+      if (best === null || p.maxEl > best) best = p.maxEl;
+      if (i > 0) {
+        var g = p.aos - passes[i - 1].los;
+        gaps++;
+        gapSum += g;
+        if (g > gapMax) gapMax = g;
+      }
+    }
+    return {
+      passes: counted,
+      perDay: days > 0 ? counted / days : null,
+      contactS: contact,
+      contactPerDayS: days > 0 ? contact / days : null,
+      meanPassS: complete ? completeDur / complete : null,
+      meanGapS: gaps ? gapSum / gaps : null,
+      maxGapS: gaps ? gapMax : null,
+      maxElDeg: best,
+      windowS: win
+    };
+  }
+  function allPasses(tracks, tt0, dut1, stations, opts) {
+    var T2 = 0;
+    tracks.forEach(function(s) {
+      if (s.t.length && s.t[s.t.length - 1] > T2) T2 = s.t[s.t.length - 1];
+    });
+    var ds = opts && opts.dt || 20, grid = stations.length && T2 > 0 ? makeRotGrid(tt0, dut1, T2, ds) : null;
+    return tracks.map(function(s) {
+      var n = s.t.length, t0 = n ? s.t[0] : 0, t1 = n ? s.t[n - 1] : 0, per = findPasses(s, tt0, dut1, stations, grid, opts);
+      var merged = mergePasses(per);
+      return { byStation: stations.map(function(st2, j) {
+        return { station: st2.name, passes: per[j], stats: passStats(per[j], t0, t1) };
+      }), network: { passes: merged, stats: passStats(merged, t0, t1) } };
+    });
+  }
+
   // src/core/sun.js
   function sunDirection(tt) {
     var n = tt / 86400, g = (357.528 + 0.9856003 * n) * D2R, lam = (280.46 + 0.9856474 * n + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g) - 1.3972 * n / 36525) * D2R, e = 23.4393 * D2R;
@@ -4261,11 +4481,20 @@ a.doclink { font-size: 0.92em; }
         for (i2 = 0; i2 < N; i2++) if (kk < nValid[i2]) {
           lines.push(row2(i2, epoch2, ts2, outS[i2], 6 * kk, rot2, sdk2));
           if (Mk2) addLt(i2, tq2, Mk2, outS[i2], 6 * kk);
+          if (trk) trkPush(i2, tq2, outS[i2], 6 * kk);
         }
       }
       return stats;
     }
     var pA = P.poleAt(tt0), pm, p1, i, o, k;
+    var trk = c.stations.length ? c.sats.map(function() {
+      return { t: [], y: [] };
+    }) : null;
+    function trkPush(i2, t, a, off) {
+      var T2 = trk[i2];
+      T2.t.push(t);
+      for (var q2 = 0; q2 < 6; q2++) T2.y.push(a[off + q2]);
+    }
     var ep0 = formatUtc(tt0), rot0 = rotDeg(0), M02 = isE ? earthRotation(tt0, P.dut1).M : null, sd0 = isE ? sunDirection(tt0) : null, summary = [];
     for (i = 0; i < N; i++) {
       for (k = 0; k < 6; k++) y[6 * i + k] = c.sats[i].state[k];
@@ -4276,6 +4505,7 @@ a.doclink { font-size: 0.92em; }
       E0[i] = e0[0];
       J0[i] = e0[1];
       lines.push(row2(i, ep0, "0", y, 6 * i, rot0, sd0));
+      if (trk) trkPush(i, 0, y, 6 * i);
       LT.push({ t: [], h: [] });
       if (isE) addLt(i, 0, M02, y, 6 * i);
       var el2 = stateToKep(P.mu, c.sats[i].state), closed = el2.a > 0 && el2.e < 1;
@@ -4360,6 +4590,7 @@ a.doclink { font-size: 0.92em; }
           }
           lines.push(row2(i, epoch, ts, src, so, rot, sdk));
           if (Mk) addLt(i, tk, Mk, src, so);
+          if (trk) trkPush(i, tk, src, so);
         }
         kOut++;
       }
@@ -4389,6 +4620,12 @@ a.doclink { font-size: 0.92em; }
       pA = p1;
       sdA = sdB;
       if (n % 400 === 399) yield (n + 1) / c.nSteps;
+    }
+    var gs = trk ? allPasses(trk.map(function(T2) {
+      return { t: Float64Array.from(T2.t), y: Float64Array.from(T2.y) };
+    }), tt0, P.dut1, c.stations) : null;
+    function gv(x, d) {
+      return x === null || x === void 0 ? "n/a" : x.toFixed(d);
     }
     var rd = poleRaDec(P.poleAt(tt0)), H = [];
     H.push("# plan.csv written by Project Wednesday");
@@ -4439,7 +4676,8 @@ a.doclink { font-size: 0.92em; }
         apogeeAlt: sm ? sm.ha : null,
         ltanStart: ok ? L.h[0] : null,
         ltanEnd: ok ? L.h[L.h.length - 1] : null,
-        ltanDrift: ok ? fit[0] * 60 * 86400 : null
+        ltanDrift: ok ? fit[0] * 60 * 86400 : null,
+        gs: gs ? gs[i2] : null
       };
     });
     impacts.forEach(function(im) {
@@ -4448,7 +4686,11 @@ a.doclink { font-size: 0.92em; }
       })[0].impact = im;
     });
     report.forEach(function(r) {
-      H.push("# report: sat=" + r.name + "; energy_rel_drift=" + r.energyDrift.toExponential(3) + (hasJ ? "; jacobi_rel_drift=" + r.jacobiDrift.toExponential(3) : "") + (r.period !== null ? "; period_s=" + r.period.toFixed(3) + "; perigee_alt_m=" + r.perigeeAlt.toFixed(1) + "; apogee_alt_m=" + r.apogeeAlt.toFixed(1) : "") + (r.dragWork !== null ? "; drag_work_j_per_kg=" + r.dragWork.toExponential(6) : "") + (srp && !tb3 ? "; nongrav_work_j_per_kg=" + r.nonGravWork.toExponential(6) : "") + (tb3 ? "; perturbation_work_j_per_kg=" + r.perturbationWork.toExponential(6) : "") + (r.burns ? "; burns=" + r.burns + "; dv_total_m_s=" + r.dvTotal.toFixed(6) : "") + (r.ltanStart !== null ? "; ltan_start=" + fmtHms(r.ltanStart) + "; ltan_end=" + fmtHms(r.ltanEnd) + "; ltan_drift_min_per_day=" + r.ltanDrift.toFixed(4) : ""));
+      H.push("# report: sat=" + r.name + "; energy_rel_drift=" + r.energyDrift.toExponential(3) + (hasJ ? "; jacobi_rel_drift=" + r.jacobiDrift.toExponential(3) : "") + (r.period !== null ? "; period_s=" + r.period.toFixed(3) + "; perigee_alt_m=" + r.perigeeAlt.toFixed(1) + "; apogee_alt_m=" + r.apogeeAlt.toFixed(1) : "") + (r.dragWork !== null ? "; drag_work_j_per_kg=" + r.dragWork.toExponential(6) : "") + (srp && !tb3 ? "; nongrav_work_j_per_kg=" + r.nonGravWork.toExponential(6) : "") + (tb3 ? "; perturbation_work_j_per_kg=" + r.perturbationWork.toExponential(6) : "") + (r.burns ? "; burns=" + r.burns + "; dv_total_m_s=" + r.dvTotal.toFixed(6) : "") + (r.ltanStart !== null ? "; ltan_start=" + fmtHms(r.ltanStart) + "; ltan_end=" + fmtHms(r.ltanEnd) + "; ltan_drift_min_per_day=" + r.ltanDrift.toFixed(4) : "") + (r.gs ? "; gs_passes=" + r.gs.network.stats.passes + "; gs_passes_per_day=" + gv(r.gs.network.stats.perDay, 4) + "; gs_contact_s_per_day=" + gv(r.gs.network.stats.contactPerDayS, 2) + "; gs_mean_gap_s=" + gv(r.gs.network.stats.meanGapS, 1) + "; gs_max_gap_s=" + gv(r.gs.network.stats.maxGapS, 1) : ""));
+      if (r.gs) r.gs.byStation.forEach(function(b) {
+        var q2 = b.stats;
+        H.push("# gs_report: sat=" + r.name + "; station=" + b.station + "; passes=" + q2.passes + "; passes_per_day=" + gv(q2.perDay, 4) + "; contact_s_per_day=" + gv(q2.contactPerDayS, 2) + "; mean_pass_s=" + gv(q2.meanPassS, 2) + "; mean_gap_s=" + gv(q2.meanGapS, 1) + "; max_gap_s=" + gv(q2.maxGapS, 1) + "; max_elev_deg=" + gv(q2.maxElDeg, 3));
+      });
       if (r.impact) H.push("# impact: sat=" + r.name + "; kind=" + r.impact.kind + "; epoch_utc=" + r.impact.epoch + "; t_s=" + r.impact.t.toFixed(3) + "; body_fixed_m=" + r.impact.bodyFixed.map(function(v) {
         return v.toFixed(3);
       }).join(" ") + "; lat_deg=" + r.impact.latDeg.toFixed(5) + "; lon_deg=" + r.impact.lonDeg.toFixed(5));
@@ -4456,7 +4698,7 @@ a.doclink { font-size: 0.92em; }
     H.push(COLUMNS.map(function(col) {
       return col[0];
     }).join(","));
-    return { csv: H.join("\n") + "\n" + lines.join("\n") + "\n", report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: "dop853", rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: "rk4" }, parent: { shape: P.shape, mu: P.mu, radius: P.radius } };
+    return { csv: H.join("\n") + "\n" + lines.join("\n") + "\n", report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: "dop853", rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: "rk4" }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs };
   }
   function run(rawConfig) {
     var g = simulate(rawConfig), r;
@@ -4468,7 +4710,7 @@ a.doclink { font-size: 0.92em; }
 
   // src/core/plan-csv.js
   function parsePlanCsv(text) {
-    var lines = text.split(/\r?\n/), meta = { dataFiles: [], reports: [], impacts: [] }, i = 0;
+    var lines = text.split(/\r?\n/), meta = { dataFiles: [], reports: [], impacts: [], gsReports: [] }, i = 0;
     for (; i < lines.length && lines[i].charAt(0) === "#"; i++) {
       var m = /^#\s*([a-z_0-9]+):\s*(.*)$/.exec(lines[i]);
       if (!m) continue;
@@ -4476,6 +4718,7 @@ a.doclink { font-size: 0.92em; }
       else if (m[1] === "data_file") meta.dataFiles.push(m[2]);
       else if (m[1] === "report") meta.reports.push(m[2]);
       else if (m[1] === "impact") meta.impacts.push(m[2]);
+      else if (m[1] === "gs_report") meta.gsReports.push(m[2]);
       else if (m[1] !== "column") meta[m[1]] = m[2];
     }
     if (!meta.config || (lines[i] || "").indexOf(COLUMNS.slice(0, 10).map(function(c) {
@@ -4513,6 +4756,8 @@ a.doclink { font-size: 0.92em; }
     });
     return {
       meta,
+      stations: cfg.stations,
+      dut1: cfg.parent.dut1 || 0,
       tt0: cfg.epoch.tt,
       drag: cfg.drag,
       srp: cfg.srp,
@@ -4567,6 +4812,14 @@ a.doclink { font-size: 0.92em; }
     expandPattern,
     parseTle,
     tleState,
+    stationFrame,
+    elevation,
+    coverageAngle,
+    findPasses,
+    allPasses,
+    passStats,
+    mergePasses,
+    makeRotGrid,
     sgp4,
     msisDensity,
     getCr,
@@ -4626,6 +4879,17 @@ a.doclink { font-size: 0.92em; }
         integrator: { type: "rk4", time_step_s: 10 },
         output_step_s: 30,
         satellites: { count: 1, mass_kg: 150, names: ["LEO-550"], orbits: [kep(RE + 55e4, 1e-3, 97.6, 40, 90, 0)] }
+      };
+    }],
+    ["Earth: ground stations, three days of passes", function() {
+      return {
+        parent: { shape: "earth_default" },
+        start_epoch: "2026-11-10T06:30:00.000 UTC",
+        duration: "P3D",
+        integrator: { type: "dop853", rtol: 1e-10, atol: 1e-6 },
+        output_step_s: 60,
+        ground_stations: [{ name: "BLR", lat_deg: 12.97, lon_deg: 77.59, alt_m: 920, min_elevation_deg: 10 }, { name: "SVALBARD", lat_deg: 78.23, lon_deg: 15.39, alt_m: 450, min_elevation_deg: 5 }, { name: "PERTH", lat_deg: -31.95, lon_deg: 115.86, alt_m: 20 }],
+        satellites: { count: 2, mass_kg: 150, names: ["SSO 550", "Inclined 53"], orbits: [kep(RE + 55e4, 1e-3, 97.6, 40, 0, 0), kep(RE + 55e4, 1e-3, 53, 10, 0, 0)] }
       };
     }],
     ["Earth: Walker constellation, 12 satellites in 3 planes", function() {
@@ -4733,6 +4997,7 @@ a.doclink { font-size: 0.92em; }
     if (has("jacobi_rel_drift")) cols.push("Jacobi drift");
     if (has("period_s")) cols.push("Period", "Perigee / apogee");
     if (has("ltan_start")) cols.push("LTAN, drift");
+    if (has("gs_passes")) cols.push("Station passes");
     if (has("burns")) cols.push("Burns");
     cols.push("Status");
     hr.textContent = "";
@@ -4765,6 +5030,7 @@ a.doclink { font-size: 0.92em; }
         cell(f.period_s ? fmtLen(+f.perigee_alt_m) + " / " + fmtLen(+f.apogee_alt_m) : "");
       }
       if (has("ltan_start")) cell(f.ltan_start ? f.ltan_start.slice(0, 5) + ", " + ((+f.ltan_drift_min_per_day >= 0 ? "+" : "") + (+f.ltan_drift_min_per_day).toFixed(2)) + " min/day" : "");
+      if (has("gs_passes")) cell(f.gs_passes !== void 0 ? f.gs_passes + (f.gs_passes_per_day !== "n/a" ? " (" + (+f.gs_passes_per_day).toFixed(1) + " a day), " + (+f.gs_contact_s_per_day / 60).toFixed(0) + " min/day" : "") : "");
       if (has("burns")) cell(f.burns ? f.burns + ", " + (+f.dv_total_m_s).toFixed(2) + " m/s" : "");
       var im = imp[s.name];
       cell(im ? (im.kind === "reentry" ? "Re-entry " : "Impact ") + im.epoch_utc.slice(0, 10) + " " + im.epoch_utc.slice(11, 19) + " UTC, lat " + (+im.lat_deg).toFixed(1) + " lon " + (+im.lon_deg).toFixed(1) : "Completed", im ? "warn" : " ");
@@ -4805,6 +5071,7 @@ a.doclink { font-size: 0.92em; }
   var globe;
   var spin;
   var impactMarks;
+  var stationMarks;
   var satGroup;
   var SUN_COL = 16764928;
   var sunMark;
@@ -4953,6 +5220,8 @@ a.doclink { font-size: 0.92em; }
     body.add(spin);
     impactMarks = new T.Group();
     body.add(impactMarks);
+    stationMarks = new T.Group();
+    body.add(stationMarks);
     satGroup = new T.Group();
     icrf.add(satGroup);
     sunMark = new T.Mesh(new T.SphereGeometry(1, 20, 14), new T.MeshBasicMaterial({ color: SUN_COL }));
@@ -5071,6 +5340,49 @@ a.doclink { font-size: 0.92em; }
     });
     $("telemetry").hidden = false;
     V.lastHud = 0;
+    fillPassTable();
+  }
+  function fillPassTable() {
+    var box = $("passBox"), o = V.sats && V.sats[V.selected], P = o && o.passes;
+    if (!box) return;
+    if (!P) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    var all = [], tb = $("passTable").tBodies[0], n = P.network.stats, fmt = function(t) {
+      return S.formatUtc(V.plan.tt0 + t).slice(8, 19).replace("T", " ");
+    }, mmss = function(s) {
+      return Math.floor(s / 60) + ":" + ("0" + Math.round(s % 60)).slice(-2);
+    };
+    P.byStation.forEach(function(r) {
+      r.passes.forEach(function(q) {
+        all.push({ st: r.station, p: q });
+      });
+    });
+    all.sort(function(a, b) {
+      return a.p.aos - b.p.aos;
+    });
+    $("passSummary").textContent = o.s.name + ", any station: " + n.passes + " passes" + (n.perDay !== null ? ", " + n.perDay.toFixed(1) + " a day, " + (n.contactPerDayS / 60).toFixed(1) + " min of contact a day" : "") + (n.maxGapS !== null ? ", longest gap " + (n.maxGapS / 3600).toFixed(1) + " h" : "") + ". Times are UTC: day of month, then hh:mm:ss. * marks a pass cut by the run's start or end. Click a row to play from its peak.";
+    tb.textContent = "";
+    all.slice(0, 300).forEach(function(a) {
+      var tr = el("tr"), q = a.p, cut = q.openStart || q.openEnd ? " *" : "";
+      [a.st, fmt(q.aos) + (q.openStart ? " *" : ""), fmt(q.los) + (q.openEnd ? " *" : ""), mmss(q.los - q.aos) + cut, q.maxEl.toFixed(1) + "\xB0"].forEach(function(txt, k) {
+        tr.appendChild(el("td", txt, k > 2 ? "num" : ""));
+      });
+      tr.title = "Play from the peak of this pass";
+      tr.addEventListener("click", function() {
+        V.simT = q.tMax;
+        V.lastHud = 0;
+      });
+      tb.appendChild(tr);
+    });
+    if (all.length > 300) {
+      var more = el("tr");
+      more.appendChild(el("td", "and " + (all.length - 300) + " more: the Passes tab has a Save CSV with every pass."));
+      more.firstChild.colSpan = 5;
+      tb.appendChild(more);
+    }
   }
   function setPlaying(v) {
     V.playing = v;
@@ -5097,6 +5409,11 @@ a.doclink { font-size: 0.92em; }
         ch.material.dispose();
       }
       while (impactMarks.children.length) impactMarks.remove(impactMarks.children[0]);
+      while (stationMarks.children.length) {
+        var smk = stationMarks.children[0];
+        stationMarks.remove(smk);
+        smk.material.dispose();
+      }
       labels.textContent = "";
       $("legend").textContent = "";
       V.sats = [];
@@ -5183,6 +5500,14 @@ a.doclink { font-size: 0.92em; }
           impLL: im ? [+im.lon_deg * D2R2, +im.lat_deg * D2R2] : null,
           mapPts: []
         });
+      });
+      V.stations = (p.stations || []).map(function(gst) {
+        var fr = S.stationFrame(gst), mk2 = new T.Mesh(markerGeo, new T.MeshBasicMaterial({ color: 4251903 })), lb = el("span", gst.name);
+        mk2.position.set(fr.ecef[0] / R, fr.ecef[1] / R, fr.ecef[2] / R);
+        stationMarks.add(mk2);
+        lb.style.color = "#40e0ff";
+        labels.appendChild(lb);
+        return { st: gst, fr, mark: mk2, label: lb, lat: gst.lat, lon: ((gst.lon + Math.PI) % TAU + TAU) % TAU - Math.PI };
       });
       cam.home = cam.dist = Math.max(3.2, 2.7 * rmax / R);
       cam.az = 0.9;
@@ -5274,6 +5599,12 @@ a.doclink { font-size: 0.92em; }
           avg,
           fitOk: per > 0 && sv2.t[n - 1] - sv2.t[0] >= Math.max(3 * per, 43200)
         };
+      });
+      V.passes = V.stations.length ? S.allPasses(V.sats.map(function(o) {
+        return o.s;
+      }), p.tt0, p.dut1, p.stations) : null;
+      V.sats.forEach(function(o, i) {
+        o.passes = V.passes ? V.passes[i] : null;
       });
       select(0);
       setPlaying(true);
@@ -5453,6 +5784,16 @@ a.doclink { font-size: 0.92em; }
     }
     return tr;
   }
+  function capRing(lat0, lon0, lam) {
+    var n = 144, out = [], s0 = Math.sin(lat0), c0 = Math.cos(lat0), cl = Math.cos(lam), sl = Math.sin(lam), prev = lon0, k;
+    for (k = 0; k <= n; k++) {
+      var az = TAU * k / n, la = Math.asin(Math.max(-1, Math.min(1, s0 * cl + c0 * sl * Math.cos(az)))), lo = lon0 + Math.atan2(Math.sin(az) * sl * c0, cl - s0 * Math.sin(la));
+      lo += TAU * Math.round((prev - lo) / TAU);
+      prev = lo;
+      out.push(lo, mercY(la));
+    }
+    return out;
+  }
   function lastBefore(arr, t) {
     var lo = 0, hi = arr.length - 1;
     if (t >= arr[hi]) return hi;
@@ -5589,6 +5930,25 @@ a.doclink { font-size: 0.92em; }
       else {
         var rb = S.mvec(Mb, [st[0], st[1], st[2]]), gd = S.geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening);
         o.cur = [gd.lon, mercY(gd.lat), false];
+        o.curH = gd.h;
+      }
+    });
+    var selO = V.sats[V.selected];
+    if (earth && V.stations && V.stations.length && selO && selO.cur && !selO.cur[2]) V.stations.forEach(function(gst) {
+      var lam = S.coverageAngle(selO.curH, gst.st.mask);
+      if (!(lam > 0)) return;
+      var pts = capRing(gst.lat, gst.lon, lam), pc = new Path2D(), closed = Math.abs(pts[pts.length - 2] - pts[0]) < 1e-6, j;
+      pc.moveTo(pts[0], pts[1]);
+      for (j = 2; j < pts.length; j += 2) pc.lineTo(pts[j], pts[j + 1]);
+      for (k = k0 - 1; k <= k1 + 1; k++) {
+        world(k);
+        if (closed) {
+          g.fillStyle = "rgba(64,224,255,0.13)";
+          g.fill(pc);
+        }
+        g.strokeStyle = "rgba(64,224,255,0.9)";
+        g.lineWidth = 1.5 / s;
+        g.stroke(pc);
       }
     });
     function pieces(tr, iA, iB) {
@@ -5662,6 +6022,28 @@ a.doclink { font-size: 0.92em; }
       }
       g.globalAlpha = 1;
     });
+    if (earth && selO && selO.passes && selO.trace) {
+      var trS = selO.trace, TRs = trailOf(selO), pp = [];
+      selO.passes.network.passes.forEach(function(q) {
+        if (q.los < V.simT - TRs || q.aos > V.simT + TRs) return;
+        var j0 = Math.max(0, lastBefore(trS.t, q.aos)), j1 = Math.min(trS.n - 1, lastBefore(trS.t, q.los) + 1);
+        if (j1 > j0) pp.push(rangePath(trS, j0, j1));
+      });
+      for (k = k0 - 1; k <= k1 + 1; k++) {
+        world(k);
+        g.lineJoin = "round";
+        g.strokeStyle = edge;
+        g.lineWidth = 6 / s;
+        pp.forEach(function(q) {
+          g.stroke(q);
+        });
+        g.strokeStyle = "#ffe14a";
+        g.lineWidth = 3.2 / s;
+        pp.forEach(function(q) {
+          g.stroke(q);
+        });
+      }
+    }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     V.sats.forEach(function(o, i) {
       o.mapPts = [];
@@ -5695,6 +6077,31 @@ a.doclink { font-size: 0.92em; }
           g.textAlign = "left";
           g.shadowBlur = 4;
           g.fillText(o.s.name, xx + 9, yy);
+          g.shadowBlur = 0;
+        }
+      }
+    });
+    if (earth && V.stations) V.stations.forEach(function(gst) {
+      var yy = sy(mercY(gst.lat));
+      for (var kk = k0; kk <= k1; kk++) {
+        var xx = (gst.lon + TAU * kk - mv.cx) * s + W / 2;
+        if (xx < -40 || xx > W + 40) continue;
+        g.shadowColor = "#000";
+        g.fillStyle = "#40e0ff";
+        g.strokeStyle = "#000";
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(xx, yy - 7);
+        g.lineTo(xx + 6, yy + 5);
+        g.lineTo(xx - 6, yy + 5);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        if (showL) {
+          g.fillStyle = "#40e0ff";
+          g.textAlign = "left";
+          g.shadowBlur = 4;
+          g.fillText(gst.st.name, xx + 10, yy);
           g.shadowBlur = 0;
         }
       }
@@ -5885,6 +6292,7 @@ a.doclink { font-size: 0.92em; }
       ltCv.height = Math.round(CH * dpr);
     }
     ltHits = [];
+    if (sp.draw) return sp.draw(sp, id, { g, dpr, CW, CH, W, H });
     var why = sp.need(), ser = why ? [] : sp.series();
     if (why || !ser.length) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -6121,6 +6529,137 @@ a.doclink { font-size: 0.92em; }
       g.fillText("and " + (ser.length - maxRows) + " more", lx + 25, T22 + 24 + shown.length * rowH + rowH / 2);
     }
   }
+  function passCut(p) {
+    return p.openStart && p.openEnd ? "both" : p.openStart ? "start" : p.openEnd ? "end" : "no";
+  }
+  function drawPasses(sp, id, K) {
+    var g = K.g, CW = K.CW, CH = K.CH, W = K.W, H = K.H, dpr = K.dpr, why = sp.need(), v;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = "#c0c0c0";
+    g.fillRect(0, 0, CW, CH);
+    g.font = CHART_FONT;
+    g.textBaseline = "middle";
+    if (why) {
+      g.fillStyle = "#000";
+      g.textAlign = "center";
+      g.fillText(why, W / 2, H / 2);
+      return;
+    }
+    var o = V.sats[V.selected], P = o.passes, narrow = W < 640, legW = narrow ? 0 : Math.min(250, Math.max(190, W * 0.24)), L = 112, T2 = 70, R = W - legW - (narrow ? 12 : 24), B2 = H - (narrow ? 64 : 46);
+    var tEnd = V.plan.times[V.plan.times.length - 1], days = tEnd > 2 * 86400, xu = days ? 86400 : 3600, xs = function(t) {
+      return L + (R - L) * t / tEnd;
+    };
+    var rows = P.byStation.map(function(r) {
+      return { name: r.station, passes: r.passes };
+    }), anyRow = { name: "Any station", passes: P.network.passes, any: true };
+    var maxRows = Math.max(2, Math.floor((B2 - T2) / 16)), hidden = Math.max(0, rows.length + 1 - maxRows);
+    rows = rows.slice(0, rows.length - hidden).concat([anyRow]);
+    var rh = Math.min(34, (B2 - T2) / rows.length), plotB = T2 + rh * rows.length, col = chartColour(V.selected), ns = P.network.stats;
+    g.fillStyle = "#fff";
+    g.fillRect(L, T2, R - L, plotB - T2);
+    bevel(g, L - 2, T2 - 2, R - L + 4, plotB - T2 + 4, true);
+    var xst = pick(days ? [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100] : [0.25, 0.5, 1, 2, 3, 6, 12, 24], tEnd / xu / Math.max(2, (R - L) / 90));
+    g.lineWidth = 1;
+    g.setLineDash([1, 2]);
+    g.strokeStyle = "#a0a0a0";
+    g.fillStyle = "#000";
+    g.textAlign = "center";
+    for (v = 0; v <= tEnd / xu + 1e-9; v += xst) {
+      var xx = Math.round(xs(v * xu)) + 0.5;
+      g.beginPath();
+      g.moveTo(xx, T2);
+      g.lineTo(xx, plotB);
+      g.stroke();
+      g.fillText(String(+v.toFixed(2)), xx, plotB + 12);
+    }
+    g.setLineDash([]);
+    g.fillText("Elapsed time (" + (days ? "days" : "hours") + ")", (L + R) / 2, plotB + 30);
+    rows.forEach(function(r, j) {
+      var y = T2 + j * rh;
+      if (r.any) {
+        g.fillStyle = "#e4eaff";
+        g.fillRect(L, y, R - L, rh);
+        g.strokeStyle = "#000080";
+        g.beginPath();
+        g.moveTo(L, y + 0.5);
+        g.lineTo(R, y + 0.5);
+        g.stroke();
+      } else if (j % 2) {
+        g.fillStyle = "#f0f0f0";
+        g.fillRect(L, y, R - L, rh);
+      }
+      var nm = r.name;
+      g.fillStyle = "#000";
+      g.textAlign = "right";
+      while (g.measureText(nm).width > L - 14 && nm.length > 3) nm = nm.slice(0, -2) + "\u2026";
+      g.fillText(nm, L - 8, y + rh / 2);
+      r.passes.forEach(function(p) {
+        var x0 = xs(p.aos), w = Math.max(2, xs(p.los) - x0);
+        g.globalAlpha = p.openStart || p.openEnd ? 0.5 : 1;
+        g.fillStyle = r.any ? "#000080" : col;
+        g.fillRect(x0, y + 3, w, rh - 6);
+        g.globalAlpha = 1;
+        if (w >= 6) {
+          var xm = Math.round(xs(p.tMax)) + 0.5;
+          g.strokeStyle = "#fff";
+          g.beginPath();
+          g.moveTo(xm, y + 4);
+          g.lineTo(xm, y + rh - 4);
+          g.stroke();
+        }
+      });
+    });
+    var cx = Math.round(xs(Math.min(V.simT, tEnd))) + 0.5;
+    g.strokeStyle = "#000080";
+    g.beginPath();
+    g.moveTo(cx, T2);
+    g.lineTo(cx, plotB);
+    g.stroke();
+    g.fillStyle = "#000";
+    g.textAlign = "left";
+    g.fillText(o.s.name + ", any station: " + ns.passes + " passes" + (ns.perDay !== null ? ", " + ns.perDay.toFixed(1) + " a day, " + (ns.contactPerDayS / 60).toFixed(1) + " min of contact a day" : "") + (ns.maxGapS !== null ? ", longest gap " + (ns.maxGapS / 3600).toFixed(1) + " h" : ""), 14, plotB + 50);
+    g.fillStyle = "#404040";
+    g.fillText("White tick: highest point.  Faded bar: cut by the start or end of the run." + (hidden ? "  " + hidden + " more station" + (hidden > 1 ? "s" : "") + " are in the Save CSV." : ""), 14, plotB + 68);
+    if (narrow) return;
+    var lx = R + 14, lw = W - lx - 8, rowH = 18, maxS = Math.max(1, Math.floor((plotB - T2 - 26) / rowH)), shown = V.sats.slice(0, maxS), lh = 24 + shown.length * rowH + (V.sats.length > maxS ? rowH : 0) + 6;
+    g.fillStyle = "#c0c0c0";
+    g.fillRect(lx, T2 - 2, lw, lh);
+    bevel(g, lx, T2 - 2, lw, lh, false);
+    var grad = g.createLinearGradient(lx + 3, 0, lx + lw - 3, 0);
+    grad.addColorStop(0, "#000080");
+    grad.addColorStop(1, "#1084d0");
+    g.fillStyle = grad;
+    g.fillRect(lx + 3, T2 + 1, lw - 6, 18);
+    g.fillStyle = "#fff";
+    g.textAlign = "left";
+    g.font = "bold " + CHART_FONT;
+    g.fillText("Passes, any station", lx + 8, T2 + 10);
+    g.font = CHART_FONT;
+    shown.forEach(function(q, j) {
+      var ry = T2 + 24 + j * rowH, sel = j === V.selected, right = q.passes ? q.passes.network.stats.passes + " passes" : "";
+      if (sel) {
+        g.fillStyle = "#000080";
+        g.fillRect(lx + 4, ry, lw - 8, rowH);
+      }
+      g.fillStyle = chartColour(j);
+      g.fillRect(lx + 9, ry + 4, 10, 10);
+      g.strokeStyle = sel ? "#fff" : "#000";
+      g.strokeRect(lx + 9.5, ry + 4.5, 9, 9);
+      g.fillStyle = sel ? "#fff" : "#000";
+      g.textAlign = "left";
+      var nm = q.s.name, room = lw - 40 - g.measureText(right).width;
+      while (g.measureText(nm).width > room && nm.length > 3) nm = nm.slice(0, -2) + "\u2026";
+      g.fillText(nm, lx + 25, ry + rowH / 2);
+      g.textAlign = "right";
+      g.fillText(right, lx + lw - 10, ry + rowH / 2);
+      ltHits.push({ x: lx + 4, y: ry, w: lw - 8, h: rowH, i: j });
+    });
+    if (V.sats.length > maxS) {
+      g.fillStyle = "#000";
+      g.textAlign = "left";
+      g.fillText("and " + (V.sats.length - maxS) + " more", lx + 25, T2 + 24 + shown.length * rowH + rowH / 2);
+    }
+  }
   function init6() {
     ltCv = $("ltan");
     lctx = ltCv.getContext("2d");
@@ -6277,6 +6816,33 @@ a.doclink { font-size: 0.92em; }
           });
         }
       },
+      passes: {
+        title: function() {
+          return "Passes of " + V.sats[V.selected].s.name;
+        },
+        label: "Ground-station passes (AOS to LOS)",
+        draw: drawPasses,
+        need: function() {
+          return !isEarthPlan() ? "Ground stations are for earth_default only." : !V.plan.stations || !V.plan.stations.length ? "No ground stations in this run. Add ground_stations to the config (see the Documentation tab)." : null;
+        },
+        series: function() {
+          return V.passes ? V.sats.filter(function(o) {
+            return o.passes;
+          }) : [];
+        },
+        csv: function() {
+          return csvJoin("sat_name,station,aos_utc,los_utc,aos_t_s,los_t_s,duration_s,max_elevation_deg,max_elevation_utc,cut_by_run", function(L) {
+            V.sats.forEach(function(o) {
+              if (!o.passes) return;
+              o.passes.byStation.forEach(function(r) {
+                r.passes.forEach(function(p) {
+                  L.push([o.s.name, r.station, utc(p.aos), utc(p.los), p.aos.toFixed(3), p.los.toFixed(3), (p.los - p.aos).toFixed(3), p.maxEl.toFixed(3), utc(p.tMax), passCut(p)].join(","));
+                });
+              });
+            });
+          });
+        }
+      },
       range: {
         title: function() {
           return "Range from " + V.sats[V.selected].s.name;
@@ -6367,7 +6933,7 @@ a.doclink { font-size: 0.92em; }
 <p>A run is described by one JSON config. The JSON box in the app ("Edit config as JSON") is the source of truth, and the setup form edits it. The same config is written into every <code>plan.csv</code>, so a run can be repeated exactly. Every example on this page is a complete config: paste it into the JSON box and press Run. The test suite runs each one.</p>
 <p>Before a run, the whole config is checked and every problem is listed by field name. Warnings (a coarse step, predicted space weather and so on) are listed too, but do not stop the run.</p>
 <h3 id="config-reference--field-summary">Field summary</h3>
-<div class="doc-tablewrap"><table class="doc-table"><tr><th>Field</th><th>Meaning</th></tr><tr><td><code>parent</code></td><td>Required. <code>{"shape": "earth_default"}</code>, or <code>{"shape": "sphere_uniform", "radius_m", "density_kg_m3", "rotation": {...}}</code> for a uniform body. <a href="#config-reference--parent" data-doc>Details</a></td></tr><tr><td><code>earth_orientation.dut1_s</code></td><td>Optional, Earth only. UT1 minus UTC in seconds, -0.9 to 0.9. Default 0.</td></tr><tr><td><code>start_epoch</code></td><td>Required. <code>"YYYY-MM-DDThh:mm:ss.sss SCALE"</code>, SCALE one of UTC, TAI, TT, TDB, GPS.</td></tr><tr><td><code>duration</code> or <code>end_epoch</code></td><td>One of them. Seconds, or an ISO 8601 duration such as <code>"P1DT6H"</code>; or an end epoch in the start_epoch format.</td></tr><tr><td><code>integrator</code></td><td>Required. <code>{"type": "rk4", "time_step_s": 10}</code> (fixed step) or <code>{"type": "dop853", "rtol": 1e-10, "atol": 1e-6}</code> (adaptive; optional <code>max_step_s</code>, <code>initial_step_s</code>). <a href="#config-reference--integrator" data-doc>Details</a></td></tr><tr><td><code>output_step_s</code></td><td>Required. Spacing of rows in plan.csv, independent of the integration step.</td></tr><tr><td><code>force_model</code></td><td>Optional; gravity is always on. <code>"gravity_only"</code>, or an object with <code>drag</code>, <code>srp</code>, <code>third_body</code>, <code>atmosphere</code>, <code>space_weather</code>. <a href="#config-reference--force_model" data-doc>Details</a></td></tr><tr><td><code>satellites</code></td><td>Required. <code>count</code>, <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>, <code>names</code> or <code>name_prefix</code>, and <code>orbits</code> or <code>pattern</code>. <a href="#config-reference--satellites" data-doc>Details</a></td></tr><tr><td><code>satellites.orbits[ ]</code></td><td>One per satellite: <code>"keplerian"</code>, <code>"cartesian"</code> or <code>"tle"</code>, each able to override <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>. <a href="#config-reference--orbits" data-doc>Details</a></td></tr><tr><td><code>satellites.pattern</code></td><td>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></td></tr><tr><td><code>maneuvers[ ]</code></td><td>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></td></tr></table></div>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Field</th><th>Meaning</th></tr><tr><td><code>parent</code></td><td>Required. <code>{"shape": "earth_default"}</code>, or <code>{"shape": "sphere_uniform", "radius_m", "density_kg_m3", "rotation": {...}}</code> for a uniform body. <a href="#config-reference--parent" data-doc>Details</a></td></tr><tr><td><code>earth_orientation.dut1_s</code></td><td>Optional, Earth only. UT1 minus UTC in seconds, -0.9 to 0.9. Default 0.</td></tr><tr><td><code>start_epoch</code></td><td>Required. <code>"YYYY-MM-DDThh:mm:ss.sss SCALE"</code>, SCALE one of UTC, TAI, TT, TDB, GPS.</td></tr><tr><td><code>duration</code> or <code>end_epoch</code></td><td>One of them. Seconds, or an ISO 8601 duration such as <code>"P1DT6H"</code>; or an end epoch in the start_epoch format.</td></tr><tr><td><code>integrator</code></td><td>Required. <code>{"type": "rk4", "time_step_s": 10}</code> (fixed step) or <code>{"type": "dop853", "rtol": 1e-10, "atol": 1e-6}</code> (adaptive; optional <code>max_step_s</code>, <code>initial_step_s</code>). <a href="#config-reference--integrator" data-doc>Details</a></td></tr><tr><td><code>output_step_s</code></td><td>Required. Spacing of rows in plan.csv, independent of the integration step.</td></tr><tr><td><code>force_model</code></td><td>Optional; gravity is always on. <code>"gravity_only"</code>, or an object with <code>drag</code>, <code>srp</code>, <code>third_body</code>, <code>atmosphere</code>, <code>space_weather</code>. <a href="#config-reference--force_model" data-doc>Details</a></td></tr><tr><td><code>satellites</code></td><td>Required. <code>count</code>, <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>, <code>names</code> or <code>name_prefix</code>, and <code>orbits</code> or <code>pattern</code>. <a href="#config-reference--satellites" data-doc>Details</a></td></tr><tr><td><code>satellites.orbits[ ]</code></td><td>One per satellite: <code>"keplerian"</code>, <code>"cartesian"</code> or <code>"tle"</code>, each able to override <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>. <a href="#config-reference--orbits" data-doc>Details</a></td></tr><tr><td><code>satellites.pattern</code></td><td>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></td></tr><tr><td><code>maneuvers[ ]</code></td><td>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></td></tr><tr><td><code>ground_stations[ ]</code></td><td>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></td></tr></table></div>
 <h3 id="config-reference--a-minimal-config">A minimal config</h3>
 <p>One satellite in a 500 km orbit around Earth for a day, with the fixed-step integrator:</p>
 <pre><code>{
@@ -6585,18 +7151,48 @@ a.doclink { font-size: 0.92em; }
     { "sat": "CHASER", "t_s": 43200, "dv_m_s": [0.1, -0.2, 0.05], "frame": "inertial" }
   ]
 }</code></pre>
+<h3 id="config-reference--ground_stations">ground_stations</h3>
+<p>A list of up to 50 stations on the Earth. For every satellite and station the run finds each pass, from AOS (acquisition of signal: the satellite rises above the station's minimum elevation) to LOS (loss of signal: it sets below it), and reports statistics. Earth only.</p>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Field</th><th>Type and limits</th><th>Notes</th></tr><tr><td><code>name</code></td><td>text</td><td>Unique, non-empty, without commas, quotes, #, ; or =.</td></tr><tr><td><code>lat_deg</code></td><td>-90 to 90</td><td>Geodetic latitude on the WGS84 ellipsoid.</td></tr><tr><td><code>lon_deg</code></td><td>-180 to 360</td><td>East longitude.</td></tr><tr><td><code>alt_m</code></td><td>-500 to 20,000</td><td>Height above the WGS84 ellipsoid. Default 0.</td></tr><tr><td><code>min_elevation_deg</code></td><td>0 up to, not including, 90</td><td>The elevation mask: a pass is when the satellite is at or above this. Default 10.</td></tr></table></div>
+<p><b>Elevation</b> is the geometric angle of the satellite above the station's horizontal plane (perpendicular to the ellipsoid normal at the station): 0\xB0 on the horizon, 90\xB0 overhead. There is no refraction (a real satellite at the horizon appears about 0.5\xB0 higher), no terrain mask and no antenna model. The station is placed in the Earth-fixed frame from its geodetic coordinates and turned with the same Earth orientation as the rest of the run, including <code>earth_orientation.dut1_s</code>.</p>
+<p><b>Pass times</b> are found on the satellite's output rows, as eclipse events are: the trajectory is interpolated between rows, and each crossing of the mask is bisected to 0.1 ms. The interpolation limits the accuracy: against rows written every second, passes from 60 s rows agree to under 1 ms, and from 300 s rows to 0.1 s. Above <code>output_step_s</code> = 300 the run warns. Each pass also records its maximum elevation and when it happens. A pass cut off by the start or end of the run is marked open. A grazing pass, one whose peak is only just above the mask and lasts a few seconds, is found too.</p>
+<p><b>Statistics</b> are reported per satellite per station, and for the satellite with any station (overlapping passes merged into one window):</p>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Statistic</th><th>Definition</th></tr><tr><td>passes</td><td>Passes whose AOS is inside the run. A pass already under way at the start is not counted.</td></tr><tr><td>passes per day</td><td>Passes divided by the run length in days.</td></tr><tr><td>contact per day</td><td>Total time above the mask, clipped to the run, divided by the run length in days.</td></tr><tr><td>mean pass</td><td>Mean duration of complete passes (both AOS and LOS inside the run).</td></tr><tr><td>gaps</td><td>The time from the LOS of one pass to the AOS of the next. Only consecutive passes make a gap: the time before the first pass and after the last is not counted. The mean and the longest are reported.</td></tr><tr><td>max elevation</td><td>The highest elevation of any pass.</td></tr></table></div>
+<p>The run length for a satellite that re-enters is up to its re-entry. Over less than a day the run warns, because per-day figures are noisy; several days give steadier ones.</p>
+<p>A sun-synchronous and a mid-inclination satellite, watched by a mid-latitude and a polar station for three days:</p>
+<pre><code>{
+  "parent": { "shape": "earth_default" },
+  "start_epoch": "2026-11-10T06:30:00.000 UTC",
+  "duration": "P3D",
+  "integrator": { "type": "dop853", "rtol": 1e-10, "atol": 1e-6 },
+  "output_step_s": 60,
+  "ground_stations": [
+    { "name": "BLR", "lat_deg": 12.97, "lon_deg": 77.59, "alt_m": 920 },
+    { "name": "SVALBARD", "lat_deg": 78.23, "lon_deg": 15.39, "min_elevation_deg": 5 }
+  ],
+  "satellites": {
+    "count": 2,
+    "mass_kg": 100,
+    "names": ["INCLINED", "SSO"],
+    "orbits": [
+      { "type": "keplerian", "a_m": 6878137, "e": 0.001, "i_deg": 51.6, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0 },
+      { "type": "keplerian", "a_m": 7078137, "e": 0.001, "i_deg": 97.6, "raan_deg": 80, "argp_deg": 0, "ta_deg": 0 }
+    ]
+  }
+}</code></pre>
 <h3 id="config-reference--warnings">Warnings</h3>
 <p>These do not stop a run:</p>
-<ul><li><b>Coarse step:</b> an RK4 step above 5% of an orbit's period.</li><li><b>High eccentricity:</b> e above 0.85 with RK4, where a small step is needed at periapsis.</li><li><b>Near-equatorial orbit:</b> inclination within 0.05\xB0 of the equator, where the ascending node and LTAN are undefined.</li><li><b>Space weather:</b> with NRLMSISE-00, when any part of the run uses CelesTrak's predictions or the defaults rather than measured values.</li></ul>
+<ul><li><b>Coarse step:</b> an RK4 step above 5% of an orbit's period.</li><li><b>High eccentricity:</b> e above 0.85 with RK4, where a small step is needed at periapsis.</li><li><b>Near-equatorial orbit:</b> inclination within 0.05\xB0 of the equator, where the ascending node and LTAN are undefined.</li><li><b>Space weather:</b> with NRLMSISE-00, when any part of the run uses CelesTrak's predictions or the defaults rather than measured values.</li><li><b>Pass times:</b> with ground stations, an <code>output_step_s</code> above 300 s, where pass times are no longer good to 0.1 s.</li><li><b>Short run:</b> with ground stations, a run under a day, where per-day pass statistics are noisy.</li></ul>
 <h3 id="config-reference--plancsv-reference">plan.csv reference</h3>
 <p>Every run writes <code>plan.csv</code>: comment lines starting with <code>#</code>, a column header, then one row per satellite per output time. The app can open a saved <code>plan.csv</code> again ("Open plan.csv"), and reruns its config from the <code># config:</code> line.</p>
 <h4 id="config-reference--header-lines">Header lines</h4>
-<div class="doc-tablewrap"><table class="doc-table"><tr><th>Line</th><th>Content</th></tr><tr><td><code># sim_version:</code></td><td>The simulator version that wrote the file.</td></tr><tr><td><code># inertial_frame:</code></td><td><code>GCRF (ICRF axes)</code> for Earth; <code>ICRF axes</code> for a sphere. The centre is the parent's centre of mass.</td></tr><tr><td><code># body_fixed_frame:</code></td><td>How the body-fixed frame is defined (for Earth: ITRF via IAU 2006/2000B and the Earth rotation angle, no polar motion).</td></tr><tr><td><code># integrator:</code></td><td><code>rk4; time_step_s=...</code>, or <code>dop853; rtol=...; atol=...; accepted_steps; rejected_steps; shadow_events; step_s_min; step_s_max</code>.</td></tr><tr><td><code># force_model:</code></td><td>Every force in use, with its model (atmosphere, space-weather source, shadow, ephemerides).</td></tr><tr><td><code># parent_pole_ra_deg:</code>, <code># parent_pole_dec_deg:</code></td><td>The parent's pole at the start epoch.</td></tr><tr><td><code># data_file:</code></td><td>One line per data set used: <code>name; version; crc32; source</code>. Always the leap-second table and the built-in models; also the NRLMSISE-00 coefficients, the space-weather table and the Moon series when those are used.</td></tr><tr><td><code># config:</code></td><td>The full config, as one line of JSON.</td></tr><tr><td><code># column:</code></td><td>Name, unit and frame of each column.</td></tr><tr><td><code># report:</code></td><td>One line per satellite; keys below.</td></tr><tr><td><code># impact:</code></td><td>One line per satellite that hit the surface or re-entered; keys below.</td></tr></table></div>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Line</th><th>Content</th></tr><tr><td><code># sim_version:</code></td><td>The simulator version that wrote the file.</td></tr><tr><td><code># inertial_frame:</code></td><td><code>GCRF (ICRF axes)</code> for Earth; <code>ICRF axes</code> for a sphere. The centre is the parent's centre of mass.</td></tr><tr><td><code># body_fixed_frame:</code></td><td>How the body-fixed frame is defined (for Earth: ITRF via IAU 2006/2000B and the Earth rotation angle, no polar motion).</td></tr><tr><td><code># integrator:</code></td><td><code>rk4; time_step_s=...</code>, or <code>dop853; rtol=...; atol=...; accepted_steps; rejected_steps; shadow_events; step_s_min; step_s_max</code>.</td></tr><tr><td><code># force_model:</code></td><td>Every force in use, with its model (atmosphere, space-weather source, shadow, ephemerides).</td></tr><tr><td><code># parent_pole_ra_deg:</code>, <code># parent_pole_dec_deg:</code></td><td>The parent's pole at the start epoch.</td></tr><tr><td><code># data_file:</code></td><td>One line per data set used: <code>name; version; crc32; source</code>. Always the leap-second table and the built-in models; also the NRLMSISE-00 coefficients, the space-weather table and the Moon series when those are used.</td></tr><tr><td><code># config:</code></td><td>The full config, as one line of JSON.</td></tr><tr><td><code># column:</code></td><td>Name, unit and frame of each column.</td></tr><tr><td><code># report:</code></td><td>One line per satellite; keys below.</td></tr><tr><td><code># gs_report:</code></td><td>With ground stations: one line per satellite and station; keys below.</td></tr><tr><td><code># impact:</code></td><td>One line per satellite that hit the surface or re-entered; keys below.</td></tr></table></div>
 <h4 id="config-reference--columns">Columns</h4>
 <div class="doc-tablewrap"><table class="doc-table"><tr><th>Column</th><th>Unit</th><th>Meaning</th></tr><tr><td><code>sat_name</code></td><td></td><td>Satellite name.</td></tr><tr><td><code>epoch_utc</code></td><td>ISO 8601, UTC</td><td>Time of the row.</td></tr><tr><td><code>t_s</code></td><td>s</td><td>Seconds since the start epoch.</td></tr><tr><td><code>x_m</code>, <code>y_m</code>, <code>z_m</code></td><td>m</td><td>Position in the inertial frame.</td></tr><tr><td><code>vx_m_s</code>, <code>vy_m_s</code>, <code>vz_m_s</code></td><td>m/s</td><td>Velocity in the inertial frame.</td></tr><tr><td><code>parent_rot_deg</code></td><td>deg</td><td>Prime meridian angle W of the parent: how far it has turned about its pole.</td></tr><tr><td><code>in_shadow</code></td><td></td><td>1 in Earth's cylindrical shadow, 0 sunlit, blank when no Sun is modelled (sphere parents).</td></tr></table></div>
 <p>A satellite that hits the surface or re-enters has no rows after that time.</p>
 <h4 id="config-reference--report-keys">Report keys</h4>
 <div class="doc-tablewrap"><table class="doc-table"><tr><th>Key</th><th>Meaning</th></tr><tr><td><code>energy_rel_drift</code></td><td>Largest relative change in orbital energy over the run, after removing the work of drag, SRP and Sun and Moon gravity and the energy of burns: numerical error alone.</td></tr><tr><td><code>jacobi_rel_drift</code></td><td>The same for the Jacobi integral (sphere parents).</td></tr><tr><td><code>period_s</code>, <code>perigee_alt_m</code>, <code>apogee_alt_m</code></td><td>Of the osculating orbit at the start epoch; altitudes above the equatorial radius.</td></tr><tr><td><code>drag_work_j_per_kg</code></td><td>Work done by drag, when drag is the only extra force.</td></tr><tr><td><code>nongrav_work_j_per_kg</code></td><td>Work done by drag and SRP, when SRP is on (without Sun and Moon gravity).</td></tr><tr><td><code>perturbation_work_j_per_kg</code></td><td>Work done by all extra forces, when Sun and Moon gravity is on.</td></tr><tr><td><code>burns</code>, <code>dv_total_m_s</code></td><td>Number of burns and their total delta-v.</td></tr><tr><td><code>ltan_start</code>, <code>ltan_end</code>, <code>ltan_drift_min_per_day</code></td><td>LTAN at the start and end, and its drift rate (Earth).</td></tr></table></div>
+<p>With ground stations, each <code># report:</code> line also has the statistics for the satellite with any station: <code>gs_passes</code>, <code>gs_passes_per_day</code>, <code>gs_contact_s_per_day</code>, <code>gs_mean_gap_s</code>, <code>gs_max_gap_s</code>. Each <code># gs_report:</code> line has <code>sat</code>, <code>station</code>, <code>passes</code>, <code>passes_per_day</code>, <code>contact_s_per_day</code>, <code>mean_pass_s</code>, <code>mean_gap_s</code>, <code>max_gap_s</code> and <code>max_elev_deg</code>, with <code>n/a</code> where there is nothing to report (no passes, or fewer than two). The statistics are defined under <a href="#config-reference--ground_stations" data-doc>ground_stations</a>.</p>
 <p>Impact lines have <code>sat</code>, <code>kind</code> (<code>reentry</code> with drag, <code>impact</code> without), <code>epoch_utc</code>, <code>t_s</code>, <code>body_fixed_m</code> (x y z), <code>lat_deg</code> and <code>lon_deg</code>.</p>
 </section>
 <hr>
@@ -6764,6 +7360,19 @@ a.doclink { font-size: 0.92em; }
           o.label.style.display = "";
           o.label.style.left = ((v3.x + 1) / 2 * W).toFixed(1) + "px";
           o.label.style.top = ((1 - v3.y) / 2 * H).toFixed(1) + "px";
+        }
+      });
+      (V.stations || []).forEach(function(gs) {
+        gs.mark.getWorldPosition(v3);
+        var d = v3.distanceTo(cp);
+        gs.mark.scale.setScalar(d * px * 4.6);
+        var vis = v3.x * cp.x + v3.y * cp.y + v3.z * cp.z > v3.lengthSq();
+        v3.project(camera);
+        if (!showL || !vis || v3.z > 1) gs.label.style.display = "none";
+        else {
+          gs.label.style.display = "";
+          gs.label.style.left = ((v3.x + 1) / 2 * W + 6).toFixed(1) + "px";
+          gs.label.style.top = ((1 - v3.y) / 2 * H).toFixed(1) + "px";
         }
       });
       renderer.render(scene, camera);
@@ -7126,6 +7735,7 @@ a.doclink { font-size: 0.92em; }
         c.parent = { shape: "sphere_uniform", radius_m: 250, density_kg_m3: 1900, rotation: { spin_period_s: 15480, pole_ra_deg: 0, pole_dec_deg: 90, prime_meridian_deg: 0 } };
         delete c.force_model;
         delete c.earth_orientation;
+        delete c.ground_stations;
       }
       commit(true);
     }))])];
@@ -7415,6 +8025,52 @@ a.doclink { font-size: 0.92em; }
       }), earth ? btn("Import TLE\u2026", tleDialog) : null]));
     }
     formRoot.appendChild(grp("Satellites", kids, '<b>Satellites &amp; Spacecraft Parameters Advice</b><br>\u2022 <b>Mass</b>: Spacecraft mass in kg (up to 10,000 kg).<br>\u2022 <b>Aerodynamic &amp; Optical Properties</b> (active when corresponding force is enabled):<br>&nbsp;&nbsp;\u2013 <b>Cd</b>: Drag coefficient (typically 2.2 in LEO).<br>&nbsp;&nbsp;\u2013 <b>Cr</b>: Radiation pressure coefficient (1.0 = total absorption, 2.0 = specular reflection).<br>&nbsp;&nbsp;\u2013 <b>Area</b>: Cross-sectional projected area in m\xB2.<br>\u2022 <b>Time-Varying Cr</b>: In <b>Edit config as JSON</b>, an epoch schedule can be supplied, e.g. <code>"cr": [[0, 2.0], [86400, 1.4]]</code>.<br>\u2022 <b>Orbits</b>: Enter Keplerian elements (a in km, e, i, RAAN, &omega;, &nu;) or import a TLE.'));
+    if (earth) {
+      var gsl = Array.isArray(c.ground_stations) ? c.ground_stations : [];
+      kids = [];
+      if (gsl.length) {
+        var gt = mk("table"), gh = mk("tr");
+        ["Name", "Latitude (\xB0)", "Longitude (\xB0)", "Altitude (m)", "Min elevation (\xB0)", ""].forEach(function(h) {
+          gh.appendChild(mk("th", { text: h }));
+        });
+        gt.appendChild(mk("thead", {}, [gh]));
+        var gb = mk("tbody");
+        gt.appendChild(gb);
+        gsl.forEach(function(g, j) {
+          var tr = mk("tr"), td = function(k) {
+            tr.appendChild(mk("td", {}, [k]));
+          };
+          td(txtIn(String(g.name === void 0 ? "" : g.name), function(v) {
+            g.name = v;
+            commit();
+          }, 90));
+          td(numIn(g, "lat_deg", { w: 62 }));
+          td(numIn(g, "lon_deg", { w: 62 }));
+          td(numIn(g, "alt_m", { w: 56, def: 0 }));
+          td(numIn(g, "min_elevation_deg", { w: 46, def: 10 }));
+          td(btn("\xD7", function() {
+            gsl.splice(j, 1);
+            if (!gsl.length) delete c.ground_stations;
+            commit(true);
+          }, "mini"));
+          tr.lastChild.firstChild.title = "Remove this station";
+          gb.appendChild(tr);
+        });
+        kids.push(mk("div", { cls: "grid" }, [gt]));
+      }
+      kids.push(row([btn("Add station", function() {
+        if (!Array.isArray(c.ground_stations)) c.ground_stations = [];
+        var n = c.ground_stations.length + 1, nm;
+        do {
+          nm = "GS-" + n++;
+        } while (c.ground_stations.some(function(g) {
+          return g.name === nm;
+        }));
+        c.ground_stations.push({ name: nm, lat_deg: 0, lon_deg: 0, alt_m: 0, min_elevation_deg: 10 });
+        commit(true);
+      })]));
+      formRoot.appendChild(grp("Ground stations", kids, "<b>Ground Stations Advice</b><br>\u2022 <b>Latitude / Longitude</b>: geodetic degrees, east positive.<br>\u2022 <b>Altitude</b>: metres above the WGS84 ellipsoid.<br>\u2022 <b>Min elevation</b>: a pass is the time the satellite is at or above this angle over the horizon (default 10\xB0).<br><br>Passes are listed under the run report, drawn on the <b>Passes</b> tab and the map, and summarised in plan.csv. Use output steps of 300 s or less for pass times good to 0.1 s."));
+    }
     var mans = Array.isArray(c.maneuvers) ? c.maneuvers : [], nm2 = satNames(c);
     kids = [];
     if (mans.length) {

@@ -20,6 +20,11 @@ export var PRESETS = [
     return { parent: { shape: 'earth_default' }, start_epoch: '2026-11-10T06:30:00.000 UTC', duration: 'PT6H', integrator: { type: 'rk4', time_step_s: 10 }, output_step_s: 30,
       satellites: { count: 1, mass_kg: 150, names: ['LEO-550'], orbits: [kep(RE + 550e3, 0.001, 97.6, 40, 90, 0)] } };
   }],
+  ['Earth: ground stations, three days of passes', function () {
+    return { parent: { shape: 'earth_default' }, start_epoch: '2026-11-10T06:30:00.000 UTC', duration: 'P3D', integrator: { type: 'dop853', rtol: 1e-10, atol: 1e-6 }, output_step_s: 60,
+      ground_stations: [{ name: 'BLR', lat_deg: 12.97, lon_deg: 77.59, alt_m: 920, min_elevation_deg: 10 }, { name: 'SVALBARD', lat_deg: 78.23, lon_deg: 15.39, alt_m: 450, min_elevation_deg: 5 }, { name: 'PERTH', lat_deg: -31.95, lon_deg: 115.86, alt_m: 20 }],
+      satellites: { count: 2, mass_kg: 150, names: ['SSO 550', 'Inclined 53'], orbits: [kep(RE + 550e3, 0.001, 97.6, 40, 0, 0), kep(RE + 550e3, 0.001, 53, 10, 0, 0)] } };
+  }],
   ['Earth: Walker constellation, 12 satellites in 3 planes', function () {
     return { parent: { shape: 'earth_default' }, start_epoch: '2026-11-10T06:30:00.000 UTC', duration: 'PT4H', integrator: { type: 'rk4', time_step_s: 10 }, output_step_s: 30,
       satellites: { mass_kg: 150, name_prefix: 'SAT', pattern: { type: 'walker', a_m: RE + 600e3, e: 0, i_deg: 53, t: 12, p: 3, f: 1, raan0_deg: 0, ta0_deg: 0 } } };

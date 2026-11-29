@@ -105,6 +105,17 @@ export function buildTrace(p, s) {
   return tr;
 }
 
+// boundary of the spherical cap of angular radius lam around (lat0, lon0) as [lon, mercator y, ...]; longitudes are unwrapped so the curve is continuous.
+// A cap that contains a pole is an open curve one full turn wide; the caller draws one copy per world wrap.
+function capRing(lat0, lon0, lam) {
+  var n = 144, out = [], s0 = Math.sin(lat0), c0 = Math.cos(lat0), cl = Math.cos(lam), sl = Math.sin(lam), prev = lon0, k;
+  for (k = 0; k <= n; k++) {
+    var az = TAU * k / n, la = Math.asin(Math.max(-1, Math.min(1, s0 * cl + c0 * sl * Math.cos(az)))), lo = lon0 + Math.atan2(Math.sin(az) * sl * c0, cl - s0 * Math.sin(la));
+    lo += TAU * Math.round((prev - lo) / TAU); prev = lo; out.push(lo, mercY(la));
+  }
+  return out;
+}
+
 export function lastBefore(arr, t) { var lo = 0, hi = arr.length - 1; if (t >= arr[hi]) return hi; if (t < arr[0]) return -1; while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (arr[mid] <= t) lo = mid; else hi = mid; } return lo; }
 
 export function drawMap() {
@@ -158,7 +169,16 @@ export function drawMap() {
   V.sats.forEach(function (o) {
     var gone = stateAt(o.s, V.simT) && V.simT >= o.impact;
     if (gone) o.cur = o.impLL ? [o.impLL[0], mercY(o.impLL[1]), true] : null;
-    else { var rb = S.mvec(Mb, [st[0], st[1], st[2]]), gd = S.geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening); o.cur = [gd.lon, mercY(gd.lat), false]; }
+    else { var rb = S.mvec(Mb, [st[0], st[1], st[2]]), gd = S.geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening); o.cur = [gd.lon, mercY(gd.lat), false]; o.curH = gd.h; }
+  });
+  // ground stations: the circle inside which the selected satellite, at its current altitude, is above the station's minimum elevation
+  // (spherical Earth, display only: pass times do not use it)
+  var selO = V.sats[V.selected];
+  if (earth && V.stations && V.stations.length && selO && selO.cur && !selO.cur[2]) V.stations.forEach(function (gst) {
+    var lam = S.coverageAngle(selO.curH, gst.st.mask); if (!(lam > 0)) return;
+    var pts = capRing(gst.lat, gst.lon, lam), pc = new Path2D(), closed = Math.abs(pts[pts.length - 2] - pts[0]) < 1e-6, j;
+    pc.moveTo(pts[0], pts[1]); for (j = 2; j < pts.length; j += 2) pc.lineTo(pts[j], pts[j + 1]);
+    for (k = k0 - 1; k <= k1 + 1; k++) { world(k); if (closed) { g.fillStyle = 'rgba(64,224,255,0.13)'; g.fill(pc); } g.strokeStyle = 'rgba(64,224,255,0.9)'; g.lineWidth = 1.5 / s; g.stroke(pc); }
   });
   // traces: solid behind each satellite, fading out over the trail length; faint dashed preview the same length ahead; parts in Earth's shadow darkened
   function pieces(tr, iA, iB) {       // Path2D pieces covering points iA..iB, reusing prebuilt chunks where whole
@@ -193,6 +213,15 @@ export function drawMap() {
     }
     g.globalAlpha = 1;
   });
+  // the selected satellite's passes (any station), highlighted on its ground trace within the trail and preview range
+  if (earth && selO && selO.passes && selO.trace) {
+    var trS = selO.trace, TRs = trailOf(selO), pp = [];
+    selO.passes.network.passes.forEach(function (q) {
+      if (q.los < V.simT - TRs || q.aos > V.simT + TRs) return;
+      var j0 = Math.max(0, lastBefore(trS.t, q.aos)), j1 = Math.min(trS.n - 1, lastBefore(trS.t, q.los) + 1); if (j1 > j0) pp.push(rangePath(trS, j0, j1));
+    });
+    for (k = k0 - 1; k <= k1 + 1; k++) { world(k); g.lineJoin = 'round'; g.strokeStyle = edge; g.lineWidth = 6 / s; pp.forEach(function (q) { g.stroke(q); }); g.strokeStyle = '#ffe14a'; g.lineWidth = 3.2 / s; pp.forEach(function (q) { g.stroke(q); }); }
+  }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   V.sats.forEach(function (o, i) {
     o.mapPts = []; if (!o.cur) return; var yy = sy(o.cur[1]), gone = o.cur[2];
@@ -202,6 +231,14 @@ export function drawMap() {
       if (gone) { g.strokeStyle = THEME.bad; g.lineWidth = 2.4; g.beginPath(); g.moveTo(xx - 5, yy - 5); g.lineTo(xx + 5, yy + 5); g.moveTo(xx + 5, yy - 5); g.lineTo(xx - 5, yy + 5); g.stroke(); }
       else { g.fillStyle = colour(i); g.strokeStyle = edge; g.lineWidth = 1.6; g.beginPath(); g.arc(xx, yy, i === V.selected ? 6 : 4.5, 0, TAU); g.fill(); g.stroke(); }
       if (showL) { g.fillStyle = osm ? '#000' : gone ? THEME.bad : colour(i); g.textAlign = 'left'; g.shadowBlur = 4; g.fillText(o.s.name, xx + 9, yy); g.shadowBlur = 0; }
+    }
+  });
+  if (earth && V.stations) V.stations.forEach(function (gst) {       // station markers: a triangle and the name
+    var yy = sy(mercY(gst.lat));
+    for (var kk = k0; kk <= k1; kk++) {
+      var xx = (gst.lon + TAU * kk - mv.cx) * s + W / 2; if (xx < -40 || xx > W + 40) continue;
+      g.shadowColor = '#000'; g.fillStyle = '#40e0ff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xx, yy - 7); g.lineTo(xx + 6, yy + 5); g.lineTo(xx - 6, yy + 5); g.closePath(); g.fill(); g.stroke();
+      if (showL) { g.fillStyle = '#40e0ff'; g.textAlign = 'left'; g.shadowBlur = 4; g.fillText(gst.st.name, xx + 10, yy); g.shadowBlur = 0; }
     }
   });
 }

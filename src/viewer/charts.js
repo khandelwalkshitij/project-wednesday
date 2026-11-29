@@ -1,4 +1,4 @@
-// LTAN, altitude, beta angle, eclipse and range charts, with CSV export.
+// LTAN, altitude, beta angle, eclipse, range and ground-station pass charts, with CSV export.
 import { V } from './state.js';
 import { S } from '../app/boot.js';
 import { $ } from '../app/dom.js';
@@ -68,6 +68,7 @@ export function drawChart(sp, id) {
   var dpr = Math.min(window.devicePixelRatio || 1, 2), CW = stage.clientWidth, CH = stage.clientHeight, W = CW, H = CH - ($('transport').offsetHeight || 0), g = lctx, k;
   if (ltCv.width !== Math.round(CW * dpr) || ltCv.height !== Math.round(CH * dpr)) { ltCv.width = Math.round(CW * dpr); ltCv.height = Math.round(CH * dpr); }
   ltHits = [];
+  if (sp.draw) return sp.draw(sp, id, { g: g, dpr: dpr, CW: CW, CH: CH, W: W, H: H });       // a chart that is not a set of curves draws itself
   var why = sp.need(), ser = why ? [] : sp.series();
   if (why || !ser.length) { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#c0c0c0'; g.fillRect(0, 0, CW, CH); g.font = CHART_FONT; g.textBaseline = 'middle'; g.fillStyle = '#000'; g.textAlign = 'center'; g.fillText(why || sp.empty, W / 2, H / 2); return; }
   var key = [id, V.selected, CW, CH, H, dpr, V.planSeq].join('|'), lay;
@@ -141,6 +142,55 @@ export function drawChart(sp, id) {
   if (ser.length > maxRows) { g.fillStyle = '#000'; g.textAlign = 'left'; g.fillText('and ' + (ser.length - maxRows) + ' more', lx + 25, T2 + 24 + shown.length * rowH + rowH / 2); }
 }
 
+// ---------------------------------------------------------------- ground-station passes: a contact timeline (SIM_115)
+// One row per station for the selected satellite, and one for "any station". A bar runs from AOS to LOS; a white tick marks the highest point;
+// a faded bar is a pass cut by the start or end of the run. The satellite list on the right selects another satellite.
+function passCut(p) { return p.openStart && p.openEnd ? 'both' : p.openStart ? 'start' : p.openEnd ? 'end' : 'no'; }
+
+function drawPasses(sp, id, K) {
+  var g = K.g, CW = K.CW, CH = K.CH, W = K.W, H = K.H, dpr = K.dpr, why = sp.need(), v;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#c0c0c0'; g.fillRect(0, 0, CW, CH); g.font = CHART_FONT; g.textBaseline = 'middle';
+  if (why) { g.fillStyle = '#000'; g.textAlign = 'center'; g.fillText(why, W / 2, H / 2); return; }
+  var o = V.sats[V.selected], P = o.passes, narrow = W < 640, legW = narrow ? 0 : Math.min(250, Math.max(190, W * 0.24)), L = 112, T = 70, R = W - legW - (narrow ? 12 : 24), B = H - (narrow ? 64 : 46);
+  var tEnd = V.plan.times[V.plan.times.length - 1], days = tEnd > 2 * 86400, xu = days ? 86400 : 3600, xs = function (t) { return L + (R - L) * t / tEnd; };
+  var rows = P.byStation.map(function (r) { return { name: r.station, passes: r.passes }; }), anyRow = { name: 'Any station', passes: P.network.passes, any: true };
+  var maxRows = Math.max(2, Math.floor((B - T) / 16)), hidden = Math.max(0, rows.length + 1 - maxRows); rows = rows.slice(0, rows.length - hidden).concat([anyRow]);
+  var rh = Math.min(34, (B - T) / rows.length), plotB = T + rh * rows.length, col = chartColour(V.selected), ns = P.network.stats;
+  g.fillStyle = '#fff'; g.fillRect(L, T, R - L, plotB - T); bevel(g, L - 2, T - 2, R - L + 4, plotB - T + 4, true);
+  var xst = pick(days ? [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100] : [0.25, 0.5, 1, 2, 3, 6, 12, 24], tEnd / xu / Math.max(2, (R - L) / 90));
+  g.lineWidth = 1; g.setLineDash([1, 2]); g.strokeStyle = '#a0a0a0'; g.fillStyle = '#000'; g.textAlign = 'center';
+  for (v = 0; v <= tEnd / xu + 1e-9; v += xst) { var xx = Math.round(xs(v * xu)) + 0.5; g.beginPath(); g.moveTo(xx, T); g.lineTo(xx, plotB); g.stroke(); g.fillText(String(+v.toFixed(2)), xx, plotB + 12); }
+  g.setLineDash([]); g.fillText('Elapsed time (' + (days ? 'days' : 'hours') + ')', (L + R) / 2, plotB + 30);
+  rows.forEach(function (r, j) {
+    var y = T + j * rh;
+    if (r.any) { g.fillStyle = '#e4eaff'; g.fillRect(L, y, R - L, rh); g.strokeStyle = '#000080'; g.beginPath(); g.moveTo(L, y + 0.5); g.lineTo(R, y + 0.5); g.stroke(); }
+    else if (j % 2) { g.fillStyle = '#f0f0f0'; g.fillRect(L, y, R - L, rh); }
+    var nm = r.name; g.fillStyle = '#000'; g.textAlign = 'right'; while (g.measureText(nm).width > L - 14 && nm.length > 3) nm = nm.slice(0, -2) + '…'; g.fillText(nm, L - 8, y + rh / 2);
+    r.passes.forEach(function (p) {
+      var x0 = xs(p.aos), w = Math.max(2, xs(p.los) - x0);
+      g.globalAlpha = p.openStart || p.openEnd ? 0.5 : 1; g.fillStyle = r.any ? '#000080' : col; g.fillRect(x0, y + 3, w, rh - 6); g.globalAlpha = 1;
+      if (w >= 6) { var xm = Math.round(xs(p.tMax)) + 0.5; g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(xm, y + 4); g.lineTo(xm, y + rh - 4); g.stroke(); }
+    });
+  });
+  var cx = Math.round(xs(Math.min(V.simT, tEnd))) + 0.5; g.strokeStyle = '#000080'; g.beginPath(); g.moveTo(cx, T); g.lineTo(cx, plotB); g.stroke();
+  g.fillStyle = '#000'; g.textAlign = 'left'; g.fillText(o.s.name + ', any station: ' + ns.passes + ' passes' + (ns.perDay !== null ? ', ' + ns.perDay.toFixed(1) + ' a day, ' + (ns.contactPerDayS / 60).toFixed(1) + ' min of contact a day' : '') + (ns.maxGapS !== null ? ', longest gap ' + (ns.maxGapS / 3600).toFixed(1) + ' h' : ''), 14, plotB + 50);
+  g.fillStyle = '#404040'; g.fillText('White tick: highest point.  Faded bar: cut by the start or end of the run.' + (hidden ? '  ' + hidden + ' more station' + (hidden > 1 ? 's' : '') + ' are in the Save CSV.' : ''), 14, plotB + 68);
+  if (narrow) return;
+  // satellite list: click a row to show that satellite
+  var lx = R + 14, lw = W - lx - 8, rowH = 18, maxS = Math.max(1, Math.floor((plotB - T - 26) / rowH)), shown = V.sats.slice(0, maxS), lh = 24 + shown.length * rowH + (V.sats.length > maxS ? rowH : 0) + 6;
+  g.fillStyle = '#c0c0c0'; g.fillRect(lx, T - 2, lw, lh); bevel(g, lx, T - 2, lw, lh, false);
+  var grad = g.createLinearGradient(lx + 3, 0, lx + lw - 3, 0); grad.addColorStop(0, '#000080'); grad.addColorStop(1, '#1084d0');
+  g.fillStyle = grad; g.fillRect(lx + 3, T + 1, lw - 6, 18); g.fillStyle = '#fff'; g.textAlign = 'left'; g.font = 'bold ' + CHART_FONT; g.fillText('Passes, any station', lx + 8, T + 10); g.font = CHART_FONT;
+  shown.forEach(function (q, j) {
+    var ry = T + 24 + j * rowH, sel = j === V.selected, right = q.passes ? q.passes.network.stats.passes + ' passes' : '';
+    if (sel) { g.fillStyle = '#000080'; g.fillRect(lx + 4, ry, lw - 8, rowH); }
+    g.fillStyle = chartColour(j); g.fillRect(lx + 9, ry + 4, 10, 10); g.strokeStyle = sel ? '#fff' : '#000'; g.strokeRect(lx + 9.5, ry + 4.5, 9, 9);
+    g.fillStyle = sel ? '#fff' : '#000'; g.textAlign = 'left'; var nm = q.s.name, room = lw - 40 - g.measureText(right).width; while (g.measureText(nm).width > room && nm.length > 3) nm = nm.slice(0, -2) + '…';
+    g.fillText(nm, lx + 25, ry + rowH / 2); g.textAlign = 'right'; g.fillText(right, lx + lw - 10, ry + rowH / 2); ltHits.push({ x: lx + 4, y: ry, w: lw - 8, h: rowH, i: j });
+  });
+  if (V.sats.length > maxS) { g.fillStyle = '#000'; g.textAlign = 'left'; g.fillText('and ' + (V.sats.length - maxS) + ' more', lx + 25, T + 24 + shown.length * rowH + rowH / 2); }
+}
+
 export function init() {
   // ---------------------------------------------------------------- LTAN drift chart (SIM_083)
   ltCv = $('ltan');
@@ -172,6 +222,11 @@ export function init() {
       now: function (d, t) { return d.ev.some(function (e) { return t >= e.t0 && t <= e.t1; }) ? 'in eclipse' : 'sunlit'; }, drift: function (d) { return d.max.toFixed(1) + ' min'; },
       csv: function () { return csvJoin('sat_name,entry_utc,exit_utc,entry_t_s,exit_t_s,duration_s,complete', function (L) { V.sats.forEach(function (o) { (o.eclEv || []).forEach(function (e) {
         L.push(o.s.name + ',' + utc(e.t0) + ',' + utc(e.t1) + ',' + e.t0.toFixed(3) + ',' + e.t1.toFixed(3) + ',' + (e.t1 - e.t0).toFixed(3) + ',' + (e.open ? 'no' : 'yes')); }); }); }); } },
+    passes: { title: function () { return 'Passes of ' + V.sats[V.selected].s.name; }, label: 'Ground-station passes (AOS to LOS)', draw: drawPasses,
+      need: function () { return !isEarthPlan() ? 'Ground stations are for earth_default only.' : !V.plan.stations || !V.plan.stations.length ? 'No ground stations in this run. Add ground_stations to the config (see the Documentation tab).' : null; },
+      series: function () { return V.passes ? V.sats.filter(function (o) { return o.passes; }) : []; },
+      csv: function () { return csvJoin('sat_name,station,aos_utc,los_utc,aos_t_s,los_t_s,duration_s,max_elevation_deg,max_elevation_utc,cut_by_run', function (L) { V.sats.forEach(function (o) { if (!o.passes) return; o.passes.byStation.forEach(function (r) { r.passes.forEach(function (p) {
+        L.push([o.s.name, r.station, utc(p.aos), utc(p.los), p.aos.toFixed(3), p.los.toFixed(3), (p.los - p.aos).toFixed(3), p.maxEl.toFixed(3), utc(p.tMax), passCut(p)].join(',')); }); }); }); }); } },
     range: { title: function () { return 'Range from ' + V.sats[V.selected].s.name; }, label: null, minSpan: 1, zero: true, note: 'grey: parent blocks the line of sight',
       ylab: function () { return 'Range to ' + V.sats[V.selected].s.name + ' (' + (lenUnit() === 1 ? 'm' : 'km') + ')'; },
       need: function () { return V.sats.length < 2 ? 'Range needs at least two satellites.' : null; }, empty: 'No data.', series: rangeSeries,
