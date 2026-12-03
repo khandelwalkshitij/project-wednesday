@@ -16,6 +16,7 @@ import { fitLine, fmtHms, ltanFromMatrix, unwrapHours } from './ltan.js';
 import { crc32, mmul, mvec, rotZ } from './math.js';
 import { moonPosition } from './moon.js';
 import { makeParent } from './parent.js';
+import { planPhasing } from './phasing.js';
 import { allPasses } from './stations.js';
 import { inShadow, sunDirection, sunDistanceAu } from './sun.js';
 import { formatUtc, leap, utcNominal } from './time.js';
@@ -32,9 +33,13 @@ function dataCrc(name, text) { if (!(name in CRC_CACHE)) CRC_CACHE[name] = crc32
 
 export function fmtT(t) { return String(Math.round(t * 1e6) / 1e6); }
 
-export function* simulate(rawConfig) {
-  var c = normalizeConfig(rawConfig), P = makeParent(c.parent), N = c.sats.length, h = c.dt, tt0 = c.epoch.tt, eps = 1e-9 * h, isE = P.shape === 'earth_default', drag = c.drag, srp = c.srp, tb3 = c.thirdBody && isE, P_SRP = 4.560e-6;
+// opts.cfg (internal, used by the phasing planner): an already normalized config. The run then skips the plan.csv text and returns
+// only each satellite's output rows ({ tracks, impacts }), with the same force model and integrator as a normal run.
+export function* simulate(rawConfig, opts) {
+  var lean = !!(opts && opts.cfg), c = lean ? opts.cfg : normalizeConfig(rawConfig), P = makeParent(c.parent), N = c.sats.length, h = c.dt, tt0 = c.epoch.tt, eps = 1e-9 * h, isE = P.shape === 'earth_default', drag = c.drag, srp = c.srp, tb3 = c.thirdBody && isE, P_SRP = 4.560e-6;
   var F = function (n) { return new Float64Array(n); };
+  // phasing (SIM_117 to SIM_128): plan the burns in the full force model before the run, then fly them as ordinary burns
+  var ph = !lean && c.phasing ? yield* planPhasing(c, simulate) : null;
   var y = F(6 * N), yn = F(6 * N), f0 = F(6 * N), f1 = F(6 * N), k2 = F(6), k3 = F(6), k4 = F(6), tmp = F(6), pw0 = F(N), pw1 = F(N), W = F(N), EB = F(N), JB = F(N), dvT = F(N);
   var bc = c.sats.map(function (s) { return drag ? 0.5 * s.cd * s.area / s.mass : 0; }), bi = new Int32Array(N), segList = new Array(N), impS = new Array(N);
   var alive = [], tImp = F(N), E0 = F(N), J0 = F(N), dE = F(N), dJ = F(N), impacts = [], lines = [], LT = [];
@@ -223,21 +228,21 @@ export function* simulate(rawConfig) {
     for (var kk = 1; kk < nOut; kk++) {
       var any = false; for (i = 0; i < N; i++) if (kk < nValid[i]) any = true;
       if (!any) break;
-      var tq = kk * c.outStep, epoch = formatUtc(tt0 + tq), rot = rotDeg(tq), ts = fmtT(tq), Mk = isE ? earthRotation(tt0 + tq, P.dut1).M : null, sdk = isE ? sunDirection(tt0 + tq) : null;
-      for (i = 0; i < N; i++) if (kk < nValid[i]) { lines.push(row(i, epoch, ts, outS[i], 6 * kk, rot, sdk)); if (Mk) addLt(i, tq, Mk, outS[i], 6 * kk); if (trk) trkPush(i, tq, outS[i], 6 * kk); }
+      var tq = kk * c.outStep, epoch = lean ? '' : formatUtc(tt0 + tq), rot = lean ? '' : rotDeg(tq), ts = fmtT(tq), Mk = isE && !lean ? earthRotation(tt0 + tq, P.dut1).M : null, sdk = isE && !lean ? sunDirection(tt0 + tq) : null;
+      for (i = 0; i < N; i++) if (kk < nValid[i]) { if (!lean) lines.push(row(i, epoch, ts, outS[i], 6 * kk, rot, sdk)); if (Mk) addLt(i, tq, Mk, outS[i], 6 * kk); if (trk) trkPush(i, tq, outS[i], 6 * kk); }
     }
     return stats;
   }
   var pA = P.poleAt(tt0), pm, p1, i, o, k;
   // ground stations: every satellite's output rows (inertial), kept so passes can be found after the run
-  var trk = c.stations.length ? c.sats.map(function () { return { t: [], y: [] }; }) : null;
+  var trk = c.stations.length || lean || ph ? c.sats.map(function () { return { t: [], y: [] }; }) : null;
   function trkPush(i, t, a, off) { var T = trk[i]; T.t.push(t); for (var q = 0; q < 6; q++) T.y.push(a[off + q]); }
   var ep0 = formatUtc(tt0), rot0 = rotDeg(0), M0 = isE ? earthRotation(tt0, P.dut1).M : null, sd0 = isE ? sunDirection(tt0) : null, summary = [];
   for (i = 0; i < N; i++) {
     for (k = 0; k < 6; k++) y[6 * i + k] = c.sats[i].state[k];
     pw0[i] = deriv(y, 6 * i, pA, f0, 6 * i, bc[i], c.sats[i], 0, sd0); alive.push(true); tImp[i] = Infinity;
     var e0 = energy(y, 6 * i, pA); E0[i] = e0[0]; J0[i] = e0[1];
-    lines.push(row(i, ep0, '0', y, 6 * i, rot0, sd0)); if (trk) trkPush(i, 0, y, 6 * i);
+    if (!lean) lines.push(row(i, ep0, '0', y, 6 * i, rot0, sd0)); if (trk) trkPush(i, 0, y, 6 * i);
     LT.push({ t: [], h: [] }); if (isE) addLt(i, 0, M0, y, 6 * i);
     var el = stateToKep(P.mu, c.sats[i].state), closed = el.a > 0 && el.e < 1;     // orbit summary at start_epoch (SIM_082)
     summary.push(closed ? { period: TWO_PI * Math.sqrt(el.a * el.a * el.a / P.mu), hp: el.a * (1 - el.e) - P.radius, ha: el.a * (1 + el.e) - P.radius } : null);
@@ -280,7 +285,7 @@ export function* simulate(rawConfig) {
       }
     }
     while (kOut < c.nOut && kOut * c.outStep <= tb + eps) {
-      var tk = kOut * c.outStep, s = Math.min(1, Math.max(0, (tk - ta) / h)), epoch = formatUtc(tt0 + tk), rot = rotDeg(tk), ts = fmtT(tk), Mk = isE ? earthRotation(tt0 + tk, P.dut1).M : null, sdk = isE ? sunDirection(tt0 + tk) : null;
+      var tk = kOut * c.outStep, s = Math.min(1, Math.max(0, (tk - ta) / h)), epoch = lean ? '' : formatUtc(tt0 + tk), rot = lean ? '' : rotDeg(tk), ts = fmtT(tk), Mk = isE && !lean ? earthRotation(tt0 + tk, P.dut1).M : null, sdk = isE && !lean ? sunDirection(tt0 + tk) : null;
       for (i = 0; i < N; i++) {
         if (!alive[i] || tk > tImp[i]) continue;
         var src = yn, so = 6 * i;
@@ -288,7 +293,7 @@ export function* simulate(rawConfig) {
           var sl = segList[i], q = sl.length - 1; while (q > 0 && sl[q].t0 > tk + eps) q--;
           var hs = sl[q].t1 - sl[q].t0; hermite(sl[q].y0, sl[q].f0, sl[q].y1, sl[q].f1, 0, hs, hs > 0 ? Math.min(1, Math.max(0, (tk - sl[q].t0) / hs)) : 1, tmp); src = tmp; so = 0;
         } else if (!(s > 1 - 1e-12)) { hermite(y, f0, yn, f1, 6 * i, h, s, tmp); src = tmp; so = 0; }
-        lines.push(row(i, epoch, ts, src, so, rot, sdk)); if (Mk) addLt(i, tk, Mk, src, so); if (trk) trkPush(i, tk, src, so);
+        if (!lean) lines.push(row(i, epoch, ts, src, so, rot, sdk)); if (Mk) addLt(i, tk, Mk, src, so); if (trk) trkPush(i, tk, src, so);
       }
       kOut++;
     }
@@ -305,8 +310,11 @@ export function* simulate(rawConfig) {
     var sw = y; y = yn; yn = sw; sw = f0; f0 = f1; f1 = sw; sw = pw0; pw0 = pw1; pw1 = sw; pA = p1; sdA = sdB;
     if (n % 400 === 399) yield (n + 1) / c.nSteps;
   }
+  var tracks = trk ? trk.map(function (T) { return { t: Float64Array.from(T.t), y: Float64Array.from(T.y) }; }) : null;
+  if (lean) return { tracks: tracks, impacts: impacts };
+  if (ph) ph.finish(tracks);           // slot errors from the run's own rows
   // ground-station passes (SIM_111 to SIM_114)
-  var gs = trk ? allPasses(trk.map(function (T) { return { t: Float64Array.from(T.t), y: Float64Array.from(T.y) }; }), tt0, P.dut1, c.stations) : null;
+  var gs = c.stations.length ? allPasses(tracks, tt0, P.dut1, c.stations) : null;
   function gv(x, d) { return x === null || x === undefined ? 'n/a' : x.toFixed(d); }
   // header (SIM_055, SIM_062, SIM_066, SIM_069)
   var rd = poleRaDec(P.poleAt(tt0)), H = [];
@@ -349,7 +357,7 @@ export function* simulate(rawConfig) {
       '; lat_deg=' + r.impact.latDeg.toFixed(5) + '; lon_deg=' + r.impact.lonDeg.toFixed(5));
   });
   H.push(COLUMNS.map(function (col) { return col[0]; }).join(','));
-  return { csv: H.join('\n') + '\n' + lines.join('\n') + '\n', report: report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: 'dop853', rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: 'rk4' }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs };
+  return { csv: H.join('\n') + '\n' + lines.join('\n') + '\n', report: report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: 'dop853', rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: 'rk4' }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs, phasing: ph };
 }
 
 export function run(rawConfig) { var g = simulate(rawConfig), r; do { r = g.next(); } while (!r.done); return r.value; }
