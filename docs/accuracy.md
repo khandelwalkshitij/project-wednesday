@@ -19,6 +19,7 @@ Two kinds of error matter. **Numerical error** is how far the integrator is from
 | Earth orientation | ERFA's full IAU 2006/2000A (`c2t06a`) | 7.5 mm at the surface |
 | Ground-station positions and elevation | ERFA `gd2gc` | 1.3 nm in position; 3e-8° in elevation |
 | Ground-station passes | Orekit `TopocentricFrame` and `ElevationDetector`, 374 passes | under 1 ms in AOS and LOS with 60 s rows (table below) |
+| Phasing plans (burns flown, slots rebuilt) | Orekit `ImpulseManeuver`, 24 satellites in 4 cases (table below) | slot errors within 0.19 m; positions within 0.8 m at rtol 1e-10 |
 | Time scales (UTC, TAI, TT, TDB, GPS) | ERFA | 0.12 µs |
 | Energy bookkeeping | every run reports it | relative energy drift typically 1e-9 or less |
 
@@ -72,6 +73,21 @@ The table gives the worse of the two Orekit references. With 60 s rows they diff
 - **UT1 check:** run against Orekit with UT1 − UTC wrongly set to 0, the 0.5 s case is off by up to 220 ms. The sub-millisecond agreement therefore includes the Earth rotation.
 - **Choosing an output step:** the error comes almost entirely from interpolating between output rows. Against passes found on 1 s rows, it is 0.2 ms at 60 s, 4 ms at 120 s and up to 0.3 s at 300 s. Above 300 s the run warns.
 
+## Phasing
+
+The phasing plans were checked against Orekit (`validation/export-phasing.mjs`, then `validation/compare_phasing.py`). Orekit flew each planned burn as an `ImpulseManeuver` in the QSW frame, using the same J2–J4 field and the same exponential drag table. Orekit also propagated the reference satellite itself, and the slots and slot errors were rebuilt entirely from Orekit's trajectories: its mean motion and node rate came from Orekit's own osculating elements. The four cases cover 24 satellites:
+
+| Case | Satellites | Total delta-v | Worst slot error, simulator | Worst slot error, Orekit | Largest difference | Largest position difference |
+|---|---|---|---|---|---|---|
+| J2-J4, 550 km, 53 deg, six satellites, 5 days | 6 | 102.78 m/s | 110.1 m | 110.1 m | 14 mm | 411 mm |
+| J2-J4, 550 km sun-synchronous, eight satellites, raise only, 7 days | 8 | 170.80 m/s | 77.4 m | 77.5 m | 34 mm | 787 mm |
+| J2-J4 + drag, 450 km, 53 deg, six satellites, 5 days, 100 m tolerance | 6 | 101.10 m/s | 49.9 m | 49.9 m | 50 mm | 467 mm |
+| J2-J4 + drag, 400 km, 51.6 deg, four satellites at explicit slots, 3 days | 4 | 76.37 m/s | 71.1 m | 71.1 m | 192 mm | 323 mm |
+
+- **Slot errors agree to 19 cm or better,** against a requirement of 10 m. The slot errors themselves (10 to 110 m) are set by the planner's tolerance, not by the propagation.
+- **Positions differ by up to 0.79 m after 3 to 7 days.** This is the simulator's DOP853 at rtol 1e-10. A single satellite with no burns differs from Orekit by the same 0.4 m after 5 days, and by 3 mm at rtol 1e-12, with or without a 30 m/s burn.
+- **Two-body check:** on a uniform sphere, total delta-v times drift time matches (2/3) a Δθ to within 2.3e-05 for 9 satellites. They moved 90 and 180° over 2, 5 and 10 days, at 600 and 1,200 km. Every two-body plan is in its slot to within 10 m after at most one refinement step.
+
 ## Limits
 
 - **Gravity:** zonal terms J2 to J4 only. Tesseral harmonics are left out; in LEO they cause metres to tens of metres of difference over a day.
@@ -83,5 +99,6 @@ The table gives the worse of the two Orekit references. With 60 s rows they diff
 - **Ground stations:** geometric elevation, no refraction (about 0.5° at the horizon, so about 10 s on each end of a low-orbit pass at a 0° mask), no terrain, no antenna slew limits, no range or Sun-angle constraints. A station is a point on the WGS84 ellipsoid.
 - **Re-entry:** a satellite is stopped at 80 km. Below that neither the models nor a point mass are meaningful.
 - **Burns** are instantaneous. Long burns lose a little efficiency in reality that is not modelled.
+- **Phasing** keeps each satellite in one plane and does not hold slots after the campaign: the drift left after the last burn (tens of metres a day in the cases above) grows until station-keeping, which is not modelled. Mass stays constant, so propellant is reported but does not lighten the satellite.
 - **Not modelled:** attitude, solar panels or any shape beyond a single area, gravity between satellites, mesh-shaped bodies, relativity, Earth tides.
 - **Size:** up to 100 satellites and 1,500,000 output rows per run.

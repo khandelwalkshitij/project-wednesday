@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (in progress, not yet released)
+## 0.5.0
 
 - Ground stations (SIM_086, SIM_087, SIM_108 to SIM_116):
   - **Config:** `ground_stations` lists up to 50 Earth stations by name, geodetic latitude, longitude, height above WGS84 and minimum elevation (default 10°). Stations are fixed in the ITRF and use the run's Earth orientation, including `dut1_s`.
@@ -14,6 +14,30 @@
   - **Setup form and preset:** a Ground stations group in the setup form, and a three-day ground-station preset.
   - **Validated against Orekit's `ElevationDetector`:** with 60 s rows, every AOS and LOS agrees to under 1 ms over 374 passes. The cases cover LEO, sun-synchronous, Molniya and MEO orbits, masks of 0 to 30°, polar, equatorial and high stations, and UT1 − UTC of 0 and 0.5 s. With 300 s rows the worst disagreement is 0.29 s. Scripts are `validation/export-passes.mjs` and `validation/compare_passes.py`; results are in `docs/accuracy.md`.
   - **New warnings:** `output_step_s` above 300 s with stations, and runs shorter than a day, whose per-day statistics are noisy.
+
+- Phasing a launch batch into slots (SIM_117 to SIM_128, SIM_050):
+  - **Config:** a `phasing` block lists the satellites to spread along their shared orbit, the slots (evenly spaced or explicit offsets), the assignment (minimum total delta-v or in order), the strategy (lower, raise or either), a campaign length `max_days` and/or a per-satellite `dv_cap_m_s`, a slot tolerance (default 1,000 m), an optional `propulsion.isp_s`, and optional `trade` campaign lengths. A phased satellite can't also have entries in `maneuvers`. `normalizeConfig` names the field path in every error.
+  - **Slots** are defined relative to a virtual reference satellite: a copy of the batch's mean orbit, advanced by the slot angle with its node turned back by J2's node rate over that time. The ring rotation and the assignment are chosen to minimise total delta-v. For lower-only and raise-only plans the assignment is an exact matching, checked by brute force.
+  - **Planner:** it runs at Run time and is deterministic. An analytic first guess (a drift orbit and a whole number of drift orbits) is refined in the run's full force model, including J2–J4 and drag. Each satellite has three burns in LVLH:
+    - an entry burn;
+    - an exit burn with along-track and radial parts;
+    - a small along-track trim half an orbit later.
+
+    The trim is needed because two tangential burns leave a once-per-orbit swing of a few hundred metres. The burns are flown as ordinary burns.
+  - **Outputs:** `plan.csv` gets `# phasing:`, `# phasing_report:`, `# phasing_trade:` and `# phasing_warning:` lines, which `parsePlanCsv` reads back. Each satellite's report has its slot, phase change, Δa, each burn, total delta-v, propellant (rocket equation, constant mass), time to slot, slot error and drift after the last burn.
+  - **Viewer:**
+    - a budget table under the report, with batch totals and a CSV export;
+    - a Phasing chart tab with the analytic delta-v against campaign length curve, refined points for the `trade` lengths, and its own CSV;
+    - a **Freeze into maneuvers** button that writes the planned burns into `maneuvers` and removes the `phasing` block;
+    - a Phasing group in the setup form;
+    - a six-satellite preset.
+  - **Feasibility:** when a plan can't be made (delta-v cap too low, campaign too short, perigee too low, run too short), the message names the field and the nearest value that works.
+  - **Validated:**
+    - In a two-body run, total delta-v times drift time matches (2/3) a Δθ to 2.3e-5.
+    - Against Orekit, which flew the planned burns as `ImpulseManeuver`s with J2–J4 and drag, slot errors agree to within 0.19 m over 24 satellites in four cases.
+    - Scripts are `validation/export-phasing.mjs` and `validation/compare_phasing.py`; results are in `docs/accuracy.md`.
+  - **SIM_050:** propellant is now reported, for phasing burns.
+  - **Not included:** spreading satellites across planes (SIM_129) and holding slots after the campaign.
 
 ## 0.4.0
 

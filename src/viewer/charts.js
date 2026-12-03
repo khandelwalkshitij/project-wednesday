@@ -1,4 +1,4 @@
-// LTAN, altitude, beta angle, eclipse, range and ground-station pass charts, with CSV export.
+// LTAN, altitude, beta angle, eclipse, range, ground-station pass and phasing trade charts, with CSV export.
 import { V } from './state.js';
 import { S } from '../app/boot.js';
 import { $ } from '../app/dom.js';
@@ -191,6 +191,53 @@ function drawPasses(sp, id, K) {
   if (V.sats.length > maxS) { g.fillStyle = '#000'; g.textAlign = 'left'; g.fillText('and ' + (V.sats.length - maxS) + ' more', lx + 25, T + 24 + shown.length * rowH + rowH / 2); }
 }
 
+// ---------------------------------------------------------------- phasing trade: total delta-v against campaign length (SIM_125)
+// The analytic curve (2/3) a sum|dtheta| / t is always drawn; squares are campaign lengths from phasing.trade planned in the full
+// force model; the diamond is this run's plan.
+function tradePoints(ph) {
+  var pts = ph.trade.map(function (p) { return { kind: 'trade', days: p.days, analytic: p.analytic, refined: p.refined }; }), d = runDays(ph);
+  pts.push({ kind: 'this_run', days: d, analytic: analyticAt(ph, d), refined: ph.totals.dv });
+  return pts;
+}
+// this run on the same axis as the trade points: its max_days, or with a cap alone the campaign the planner chose
+function runDays(ph) { var c = V.plan.meta.config.phasing || {}; return typeof c.max_days === 'number' ? c.max_days : ph.totals.campaign / 86400; }
+function analyticAt(ph, days) { var t = days * 86400 - ph.tradeT0; return t > 0 ? ph.K / t : Infinity; }
+function drawPhasing(sp, id, K) {
+  var g = K.g, CW = K.CW, CH = K.CH, W = K.W, H = K.H, dpr = K.dpr, why = sp.need(), v;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#c0c0c0'; g.fillRect(0, 0, CW, CH); g.font = CHART_FONT; g.textBaseline = 'middle';
+  if (why) { g.fillStyle = '#000'; g.textAlign = 'center'; g.fillText(why, W / 2, H / 2); return; }
+  var ph = V.plan.phasing, here = runDays(ph), all = ph.trade.map(function (p) { return p.days; }).concat([here]);
+  var dMin = Math.min.apply(null, all), dMax = Math.max.apply(null, all), t0d = ph.tradeT0 / 86400;
+  var x0 = Math.max(t0d * 1.15, dMin * 0.7), x1 = dMax * 1.15; if (x1 <= x0) x1 = x0 * 2;
+  var ys = ph.trade.map(function (p) { return p.refined; }).filter(function (q) { return q !== null; }).concat([ph.totals.dv]), yTop = Math.max.apply(null, ys);
+  var y1 = Math.max(yTop, Math.min(analyticAt(ph, x0), 2.5 * yTop)) * 1.12;
+  var narrow = W < 640, L = 72, T = 70, R = W - (narrow ? 12 : 24), B = H - (narrow ? 96 : 86);
+  var xs = function (d) { return L + (R - L) * (d - x0) / (x1 - x0); }, yv = function (q) { return B - (B - T) * q / y1; };
+  g.fillStyle = '#fff'; g.fillRect(L, T, R - L, B - T); bevel(g, L - 2, T - 2, R - L + 4, B - T + 4, true);
+  var yst = nice(y1 / Math.max(3, (B - T) / 45)), xst = nice((x1 - x0) / Math.max(2, (R - L) / 90));
+  g.lineWidth = 1; g.setLineDash([1, 2]); g.strokeStyle = '#a0a0a0'; g.fillStyle = '#000'; g.textAlign = 'right';
+  for (v = 0; v <= y1 + 1e-9; v += yst) { var yy = Math.round(yv(v)) + 0.5; g.beginPath(); g.moveTo(L, yy); g.lineTo(R, yy); g.stroke(); g.fillText(v.toFixed(dec(yst)), L - 6, yy); }
+  g.textAlign = 'center';
+  for (v = Math.ceil(x0 / xst - 1e-9) * xst; v <= x1 + 1e-9; v += xst) { var xx = Math.round(xs(v)) + 0.5; g.beginPath(); g.moveTo(xx, T); g.lineTo(xx, B); g.stroke(); g.fillText(String(+v.toFixed(dec(xst))), xx, B + 12); }
+  g.setLineDash([]); g.fillText('Campaign length (days)', (L + R) / 2, B + 30);
+  g.save(); g.translate(14, (T + B) / 2); g.rotate(-Math.PI / 2); g.fillText('Total delta-v, all satellites (m/s)', 0, 0); g.restore();
+  g.save(); g.beginPath(); g.rect(L, T, R - L, B - T); g.clip();
+  g.strokeStyle = '#000080'; g.lineWidth = 2; g.beginPath();
+  for (var k = 0, first = true; k <= 240; k++) { var d = x0 + (x1 - x0) * k / 240, a = analyticAt(ph, d); if (!isFinite(a)) continue; var py = Math.max(T - 10, yv(a)); if (first) { g.moveTo(xs(d), py); first = false; } else g.lineTo(xs(d), py); }
+  g.stroke();
+  ph.trade.forEach(function (p) {
+    var px = xs(p.days);
+    if (p.refined === null) { g.strokeStyle = '#800000'; g.beginPath(); g.moveTo(px - 4, B - 10); g.lineTo(px + 4, B - 2); g.moveTo(px + 4, B - 10); g.lineTo(px - 4, B - 2); g.stroke(); return; }
+    var py = yv(p.refined); g.fillStyle = chartColour(0); g.fillRect(px - 4, py - 4, 8, 8); g.strokeStyle = '#000'; g.lineWidth = 1; g.strokeRect(px - 3.5, py - 3.5, 7, 7);
+  });
+  var hx = xs(here), hy = yv(ph.totals.dv); g.fillStyle = '#c00000'; g.strokeStyle = '#000'; g.beginPath(); g.moveTo(hx, hy - 7); g.lineTo(hx + 7, hy); g.lineTo(hx, hy + 7); g.lineTo(hx - 7, hy); g.closePath(); g.fill(); g.stroke();
+  g.restore();
+  g.fillStyle = '#000'; g.textAlign = 'left';
+  g.fillText('This run: ' + ph.totals.dv.toFixed(2) + ' m/s for ' + ph.sats.length + ' satellites, all in slot after ' + (ph.totals.campaign / 86400).toFixed(2) + ' days' + (ph.totals.propellant !== null ? ', ' + ph.totals.propellant.toFixed(2) + ' kg of propellant' : '') + '.', 14, B + 50);
+  g.fillStyle = '#404040';
+  g.fillText(narrow ? 'Line: analytic. Squares: planned. Diamond: this run.' : 'Line: analytic, (2/3) a Σ|Δθ| / t (half the time, twice the delta-v).  Squares: planned in the full force model (phasing.trade).  Diamond: this run.' + (ph.trade.some(function (p) { return p.refined === null; }) ? '  Cross: no plan fits.' : ''), 14, B + 68);
+}
+
 export function init() {
   // ---------------------------------------------------------------- LTAN drift chart (SIM_083)
   ltCv = $('ltan');
@@ -227,6 +274,11 @@ export function init() {
       series: function () { return V.passes ? V.sats.filter(function (o) { return o.passes; }) : []; },
       csv: function () { return csvJoin('sat_name,station,aos_utc,los_utc,aos_t_s,los_t_s,duration_s,max_elevation_deg,max_elevation_utc,cut_by_run', function (L) { V.sats.forEach(function (o) { if (!o.passes) return; o.passes.byStation.forEach(function (r) { r.passes.forEach(function (p) {
         L.push([o.s.name, r.station, utc(p.aos), utc(p.los), p.aos.toFixed(3), p.los.toFixed(3), (p.los - p.aos).toFixed(3), p.maxEl.toFixed(3), utc(p.tMax), passCut(p)].join(',')); }); }); }); }); } },
+    phasing: { title: function () { return 'Phasing trade'; }, label: 'Phasing: total delta-v against campaign length', draw: drawPhasing,
+      need: function () { return V.plan.phasing ? null : 'No phasing in this run. Add a phasing block to the config (see the Documentation tab).'; },
+      series: function () { return V.plan.phasing ? [V.plan.phasing] : []; },
+      csv: function () { return csvJoin('kind,campaign_days,analytic_dv_m_s,refined_dv_m_s', function (L) { tradePoints(V.plan.phasing).forEach(function (p) {
+        L.push([p.kind, p.days.toFixed(6), isFinite(p.analytic) ? p.analytic.toFixed(6) : '', p.refined === null ? '' : p.refined.toFixed(6)].join(',')); }); }); } },
     range: { title: function () { return 'Range from ' + V.sats[V.selected].s.name; }, label: null, minSpan: 1, zero: true, note: 'grey: parent blocks the line of sight',
       ylab: function () { return 'Range to ' + V.sats[V.selected].s.name + ' (' + (lenUnit() === 1 ? 'm' : 'km') + ')'; },
       need: function () { return V.sats.length < 2 ? 'Range needs at least two satellites.' : null; }, empty: 'No data.', series: rangeSeries,

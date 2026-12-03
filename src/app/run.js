@@ -2,6 +2,7 @@
 import { S } from './boot.js';
 import { $, download, el, readFile } from './dom.js';
 import { renderForm } from './form.js';
+import { renderBudget } from './phasing.js';
 import { renderReport } from './report.js';
 import { viewer } from './start.js';
 
@@ -10,6 +11,8 @@ export var lastCsv = null, running = false;
 export function showErrors(list) { var ul = $('errors'); ul.textContent = ''; (list || []).forEach(function (m) { ul.appendChild(el('li', m)); }); ul.hidden = !list || !list.length; }
 
 export function showWarnings(list) { var ul = $('warnings'); ul.textContent = ''; (list || []).forEach(function (m) { ul.appendChild(el('li', m)); }); ul.hidden = !list || !list.length; }
+
+export function addWarnings(list) { var ul = $('warnings'); list.forEach(function (m) { ul.appendChild(el('li', m)); }); ul.hidden = !ul.children.length; }
 
 export function fail(e) { showErrors(e && e.errors ? e.errors : [String(e && e.message || e)]); }
 
@@ -40,6 +43,8 @@ export function loadPlan(csv, note) {
   try { plan = S.parsePlanCsv(csv); } catch (e) { return fail(e); }
   lastCsv = csv; $('saveCsv').disabled = false;
   renderReport(plan, note || 'Loaded plan.csv. ');
+  renderBudget(plan);
+  if (plan.phasing && plan.phasing.warnings.length) addWarnings(plan.phasing.warnings);
   viewer.setPlan(plan);
 }
 
@@ -56,5 +61,5 @@ export function init() {
 
   $('fileCfg').addEventListener('change', function () { readFile(this, function (t) { $('config').value = t; showErrors(null); renderForm(); }); });
 
-  $('fileCsv').addEventListener('change', function () { readFile(this, function (t) { showErrors(null); loadPlan(t); if (lastCsv === t) $('config').value = JSON.stringify(S.parsePlanCsv(t).meta.config, null, 2); renderForm(); }); });
+  $('fileCsv').addEventListener('change', function () { readFile(this, function (t) { showErrors(null); showWarnings(null); loadPlan(t); if (lastCsv === t) $('config').value = JSON.stringify(S.parsePlanCsv(t).meta.config, null, 2); renderForm(); }); });
 }

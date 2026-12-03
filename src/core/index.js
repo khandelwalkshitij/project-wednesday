@@ -11,6 +11,7 @@ import { fitLine, fmtHms, ltanFromMatrix, ltanHours, unwrapHours } from './ltan.
 import { crc32, mTvec, mvec } from './math.js';
 import { makeParent } from './parent.js';
 import { expandPattern } from './patterns.js';
+import { freezePhasing, propellantMass } from './phasing.js';
 import { parsePlanCsv } from './plan-csv.js';
 import { run, simulate } from './propagator.js';
 import { betaAngle, eclipseEvents, inShadow, sunDirection } from './sun.js';
@@ -23,6 +24,6 @@ export var SimCore = { VERSION: VERSION, G: G, EARTH: EARTH, LIMITS: LIMITS, Con
   tdbMinusTt: tdbMinusTt, earthRotation: earthRotation, earthPole: earthPole, bodyMatrix: bodyMatrix, poleRaDec: poleRaDec, primeMeridianAngle: primeMeridianAngle,
   kepToState: kepToState, stateToKep: stateToKep, geodetic: geodetic, atmosphereDensity: atmosphereDensity, magneticField: magneticField, makeParent: makeParent,
   normalizeConfig: normalizeConfig, simulate: simulate, run: run, parsePlanCsv: parsePlanCsv, mvec: mvec, mTvec: mTvec, hermite: hermite, crc32: crc32,
-  sunDirection: sunDirection, inShadow: inShadow, betaAngle: betaAngle, interpState: interpState, eclipseEvents: eclipseEvents, expandPattern: expandPattern, parseTle: parseTle, tleState: tleState, stationFrame: stationFrame, elevation: elevation, coverageAngle: coverageAngle, findPasses: findPasses, allPasses: allPasses, passStats: passStats, mergePasses: mergePasses, makeRotGrid: makeRotGrid, sgp4: sgp4, msisDensity: msisDensity, getCr: getCr, parseCr: parseCr,
+  sunDirection: sunDirection, inShadow: inShadow, betaAngle: betaAngle, interpState: interpState, eclipseEvents: eclipseEvents, expandPattern: expandPattern, parseTle: parseTle, tleState: tleState, stationFrame: stationFrame, elevation: elevation, coverageAngle: coverageAngle, findPasses: findPasses, allPasses: allPasses, passStats: passStats, mergePasses: mergePasses, makeRotGrid: makeRotGrid, sgp4: sgp4, msisDensity: msisDensity, getCr: getCr, parseCr: parseCr, freezePhasing: freezePhasing, propellantMass: propellantMass,
   ltanFromMatrix: ltanFromMatrix, ltanHours: ltanHours, unwrapHours: unwrapHours, fitLine: fitLine, fmtHms: fmtHms,
   leapInfo: function () { return leap; } };

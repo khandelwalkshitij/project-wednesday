@@ -48,6 +48,7 @@
           <dt><code>satellites.pattern</code></dt><dd>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></dd>
           <dt><code>maneuvers[ ]</code></dt><dd>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></dd>
           <dt><code>ground_stations[ ]</code></dt><dd>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></dd>
+          <dt><code>phasing</code></dt><dd>Optional. Spreads a batch of satellites in one orbit plane into slots with drift-orbit burns, and reports the delta-v budget. <code>{"satellites", "slots", "assignment", "strategy", "max_days", "dv_cap_m_s", "slot_tolerance_m", "propulsion", "trade"}</code>. <a href="#config-reference--phasing" data-doc>Details</a></dd>
           <dt>More</dt><dd>Every field, with examples, and the plan.csv format: <a href="#config-reference" data-doc>Documentation tab, Config reference</a>.</dd>
           <!-- config-fields:end -->
         </dl>
@@ -63,6 +64,16 @@
         <p id="passSummary" class="muted"></p>
         <div class="tablewrap"><table id="passTable"><thead><tr><th>Station</th><th>AOS</th><th>LOS</th><th>Length</th><th>Max el.</th></tr></thead><tbody></tbody></table></div>
       </details>
+      <details id="phBox" hidden open>
+        <summary>Phasing budget</summary>
+        <p id="phSummary" class="muted"></p>
+        <div class="tablewrap"><table id="phTable"><thead><tr></tr></thead><tbody></tbody><tfoot></tfoot></table></div>
+        <div class="row">
+          <button id="phCsv">Save budget CSV</button>
+          <button id="phFreeze" title="Write the planned burns into the config as maneuvers and remove the phasing block">Freeze into maneuvers</button>
+        </div>
+        <p id="phNote" class="muted"></p>
+      </details>
       <div class="row">
         <button id="saveCsv" disabled>Download plan.csv</button>
         <button id="loadCsv">Open plan.csv</button>
@@ -75,7 +86,7 @@
 
   <div id="right">
   <div class="tabs" role="tablist" aria-label="View">
-    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
+    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="phasing" aria-selected="false">Phasing</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
   </div>
   <main id="stage">
     <canvas id="gl" aria-label="3D view of the parent body and satellites"></canvas>

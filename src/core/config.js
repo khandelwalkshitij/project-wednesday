@@ -32,7 +32,7 @@ export function normalizeConfig(raw) {
     return E.length === n0;
   }
   if (!isObj(raw)) throw new ConfigError(['config: must be a JSON object']);
-  keys(raw, ['parent', 'earth_orientation', 'start_epoch', 'duration', 'end_epoch', 'integrator', 'output_step_s', 'satellites', 'force_model', 'maneuvers', 'ground_stations'], '');
+  keys(raw, ['parent', 'earth_orientation', 'start_epoch', 'duration', 'end_epoch', 'integrator', 'output_step_s', 'satellites', 'force_model', 'maneuvers', 'ground_stations', 'phasing'], '');
   var c = {}, pr = raw.parent;
   // parent
   if (!isObj(pr)) E.push('parent: required object');
@@ -219,6 +219,64 @@ export function normalizeConfig(raw) {
       if (si >= 0 && dvOk && t >= 0) c.burns[si].push({ t: t, dv: dv, frame: fr });
     });
     c.burns.forEach(function (l) { l.sort(function (a, b) { return a.t - b.t; }); });
+  }
+  // phasing a launch batch into slots (SIM_117 to SIM_119)
+  function numAt(arr, j, base, opt) { var o = {}; o[base + '[' + j + ']'] = arr[j]; return num(o, base + '[' + j + ']', '', opt); }
+  c.phasing = null;
+  if (raw.phasing !== undefined) {
+    var ph = raw.phasing, pp = 'phasing', n0 = E.length;
+    if (!isObj(ph)) E.push('phasing: must be an object such as {"satellites": "all", "slots": {"type": "even"}, "max_days": 5}');
+    else {
+      keys(ph, ['satellites', 'slots', 'assignment', 'strategy', 'max_days', 'dv_cap_m_s', 'slot_tolerance_m', 'propulsion', 'trade'], pp);
+      var pidx = [];
+      if (ph.satellites === undefined || ph.satellites === 'all') pidx = c.sats.map(function (_, k) { return k; });
+      else if (!Array.isArray(ph.satellites)) E.push('phasing.satellites: must be "all" or a list of satellite names');
+      else ph.satellites.forEach(function (nm, j) {
+        var k = -1; c.sats.forEach(function (s, q) { if (s.name === nm) k = q; });
+        if (k < 0) E.push('phasing.satellites[' + j + ']: no satellite named "' + nm + '"');
+        else if (pidx.indexOf(k) >= 0) E.push('phasing.satellites[' + j + ']: "' + nm + '" is listed twice');
+        else pidx.push(k);
+      });
+      if (pidx.length < 2 && E.length === n0) E.push('phasing.satellites: phasing needs at least 2 satellites');
+      var sl = ph.slots === undefined ? { type: 'even' } : ph.slots, slots = { type: 'even', first: null, offsets: null };
+      if (!isObj(sl)) E.push('phasing.slots: must be an object such as {"type": "even"}');
+      else {
+        if (sl.type === 'even') keys(sl, ['type', 'first_deg'], 'phasing.slots');
+        else if (sl.type === 'explicit') {
+          keys(sl, ['type', 'first_deg', 'offsets_deg'], 'phasing.slots'); slots.type = 'explicit';
+          if (!Array.isArray(sl.offsets_deg) || sl.offsets_deg.length !== pidx.length) E.push('phasing.slots.offsets_deg: must be a list of ' + pidx.length + ' angles in degrees (one slot per phased satellite)');
+          else {
+            slots.offsets = sl.offsets_deg.map(function (v, j) { return numAt(sl.offsets_deg, j, 'phasing.slots.offsets_deg', { min: 0, lt: 360 }) * D2R; });
+            slots.offsets.forEach(function (v, j) { for (var q = 0; q < j; q++) if (Math.abs(v - slots.offsets[q]) < 1e-9) E.push('phasing.slots.offsets_deg[' + j + ']: same slot as offsets_deg[' + q + ']'); });
+          }
+        } else E.push('phasing.slots.type: must be "even" or "explicit"');
+        if (sl.first_deg !== undefined && sl.first_deg !== 'optimize') slots.first = num(sl, 'first_deg', 'phasing.slots', { min: -360, max: 360 }) * D2R;
+      }
+      var asg = ph.assignment === undefined ? 'min_total_dv' : ph.assignment, strat = ph.strategy === undefined ? 'either' : ph.strategy;
+      if (asg !== 'min_total_dv' && asg !== 'in_order') E.push('phasing.assignment: must be "min_total_dv" or "in_order"');
+      if (['lower', 'raise', 'either'].indexOf(strat) < 0) E.push('phasing.strategy: must be "lower", "raise" or "either"');
+      var md = ph.max_days === undefined ? null : num(ph, 'max_days', pp, { gt: 0, max: 365 }), cap = ph.dv_cap_m_s === undefined ? null : num(ph, 'dv_cap_m_s', pp, { gt: 0, max: 10000 });
+      if (md === null && cap === null) E.push('phasing.max_days, phasing.dv_cap_m_s: give at least one (the campaign length, the delta-v cap per satellite, or both)');
+      var tolm = ph.slot_tolerance_m === undefined ? 1000 : num(ph, 'slot_tolerance_m', pp, { gt: 0 }), isp = null;
+      if (ph.propulsion !== undefined) {
+        if (!isObj(ph.propulsion)) E.push('phasing.propulsion: must be an object such as {"isp_s": 220}');
+        else { keys(ph.propulsion, ['isp_s'], 'phasing.propulsion'); isp = num(ph.propulsion, 'isp_s', 'phasing.propulsion', { gt: 0, max: 100000 }); }
+      }
+      var trade = null;
+      if (ph.trade !== undefined) {
+        if (!isObj(ph.trade)) E.push('phasing.trade: must be an object such as {"max_days": [2, 5, 10]}');
+        else {
+          keys(ph.trade, ['max_days'], 'phasing.trade');
+          if (!Array.isArray(ph.trade.max_days) || !ph.trade.max_days.length || ph.trade.max_days.length > 20) E.push('phasing.trade.max_days: must be a list of 1 to 20 campaign lengths in days');
+          else trade = ph.trade.max_days.map(function (v, j) { return numAt(ph.trade.max_days, j, 'phasing.trade.max_days', { gt: 0, max: 365 }); }).sort(function (a, b) { return a - b; });
+        }
+      }
+      if (c.duration && md !== null && md * 86400 > c.duration) E.push('phasing.max_days: the campaign (' + md + ' days) must fit in the run; give a duration of at least ' + md + ' days plus one orbit');
+      if (raw.maneuvers !== undefined && Array.isArray(raw.maneuvers)) raw.maneuvers.forEach(function (b, j) {
+        pidx.forEach(function (k) { if (isObj(b) && b.sat === c.sats[k].name) E.push('maneuvers[' + j + '].sat: "' + b.sat + '" is phased, so the planner sets its burns. Remove this maneuver, or take the satellite out of phasing.satellites'); });
+      });
+      if (E.length === n0) c.phasing = { sats: pidx, slots: slots, assignment: asg, strategy: strat, maxDays: md, dvCap: cap, tol: tolm, isp: isp, trade: trade };
+    }
   }
   if (!E.length) {
     var P = makeParent(c.parent), pole = P.poleAt(c.epoch.tt);
