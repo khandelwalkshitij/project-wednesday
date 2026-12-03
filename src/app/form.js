@@ -28,6 +28,25 @@ export function numIn(obj, key, opt) {       // text box bound to obj[key]; opt:
   return i;
 }
 
+export function isObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
+
+// optional number: blank removes the key
+export function optNum(obj, key, w, after) {
+  var i = mk('input', { type: 'text', inputMode: 'decimal', value: typeof obj[key] === 'number' ? String(obj[key]) : '' }); if (w) i.style.width = w + 'px';
+  i.addEventListener('change', function () { var x = parseFloat(i.value); if (i.value.trim() === '' || !isFinite(x)) delete obj[key]; else obj[key] = x; i.value = typeof obj[key] === 'number' ? String(obj[key]) : ''; if (after) after(obj); commit(); });
+  return i;
+}
+
+// comma-separated list of numbers: blank removes the key
+export function listIn(obj, key, w, after) {
+  var i = mk('input', { type: 'text', value: Array.isArray(obj[key]) ? obj[key].join(', ') : '' }); if (w) i.style.width = w + 'px';
+  i.addEventListener('change', function () {
+    var v = i.value.trim(); if (!v) delete obj[key]; else obj[key] = v.split(',').map(function (q) { var x = parseFloat(q); return isFinite(x) ? x : q.trim(); });
+    if (after) after(obj); commit();
+  });
+  return i;
+}
+
 export function txtIn(value, onset, w) { var i = mk('input', { type: 'text', value: value || '' }); if (w) i.style.width = w + 'px'; i.addEventListener('change', function () { onset(i.value.trim()); }); return i; }
 
 export function selIn(options, value, onset) {
@@ -307,6 +326,27 @@ export function renderForm() {
     })]));
     formRoot.appendChild(grp('Ground stations', kids, '<b>Ground Stations Advice</b><br>• <b>Latitude / Longitude</b>: geodetic degrees, east positive.<br>• <b>Altitude</b>: metres above the WGS84 ellipsoid.<br>• <b>Min elevation</b>: a pass is the time the satellite is at or above this angle over the horizon (default 10°).<br><br>Passes are listed under the run report, drawn on the <b>Passes</b> tab and the map, and summarised in plan.csv. Use output steps of 300 s or less for pass times good to 0.1 s.'));
   }
+  // phasing a launch batch into slots (SIM_117 to SIM_119)
+  kids = [];
+  if (isObj(c.phasing)) {
+    var ph = c.phasing, sl = isObj(ph.slots) ? ph.slots : (ph.slots = { type: 'even' });
+    kids.push(row([lab('Satellites', txtIn(Array.isArray(ph.satellites) ? ph.satellites.join(', ') : 'all', function (v) { if (!v || v.toLowerCase() === 'all') ph.satellites = 'all'; else ph.satellites = v.split(',').map(function (q) { return q.trim(); }).filter(Boolean); commit(); }, 200))]));
+    kids.push(row([lab('Slots', selIn([['even', 'Evenly spaced'], ['explicit', 'At given offsets']], sl.type === 'explicit' ? 'explicit' : 'even', function (v) {
+      sl.type = v; if (v === 'explicit') { var n = Array.isArray(ph.satellites) ? ph.satellites.length : satNames(c).length; if (!Array.isArray(sl.offsets_deg)) sl.offsets_deg = Array.from({ length: n }, function (_, k) { return +(360 * k / n).toFixed(6); }); } else delete sl.offsets_deg; commit(true); })),
+      sl.type === 'explicit' ? lab('Offsets (°)', listIn(sl, 'offsets_deg', 170)) : null,
+      lab('First slot (°)', txtIn(typeof sl.first_deg === 'number' ? String(sl.first_deg) : '', function (v) { var x = parseFloat(v); if (v === '' || v === 'optimize' || !isFinite(x)) delete sl.first_deg; else sl.first_deg = x; commit(true); }, 70))]));
+    kids.push(row([lab('Assignment', selIn([['min_total_dv', 'Lowest total Δv'], ['in_order', 'In listed order']], ph.assignment || 'min_total_dv', function (v) { ph.assignment = v; commit(); })),
+      lab('Strategy', selIn([['either', 'Lower or raise'], ['lower', 'Lower (move ahead)'], ['raise', 'Raise (fall back)']], ph.strategy || 'either', function (v) { ph.strategy = v; commit(); }))]));
+    kids.push(row([lab('Max days', optNum(ph, 'max_days', 60)), lab('Δv cap (m/s)', optNum(ph, 'dv_cap_m_s', 60)), lab('Tolerance (m)', numIn(ph, 'slot_tolerance_m', { def: 1000, w: 60 }))]));
+    var pr = isObj(ph.propulsion) ? ph.propulsion : {};
+    kids.push(row([lab('Isp (s)', optNum(pr, 'isp_s', 60, function () { if (pr.isp_s === undefined) delete ph.propulsion; else ph.propulsion = pr; })),
+      lab('Trade lengths (days)', listIn(isObj(ph.trade) ? ph.trade : {}, 'max_days', 150, function (o) { if (o.max_days === undefined) delete ph.trade; else ph.trade = o; }))]));
+    kids.push(row([btn('Remove phasing', function () { delete c.phasing; commit(true); })]));
+  } else kids.push(row([btn('Add phasing', function () {
+    var dur = 0; try { dur = S.normalizeConfig(c).duration; } catch (e) { dur = 0; }
+    c.phasing = { satellites: 'all', slots: { type: 'even' }, max_days: dur ? Math.max(0.5, Math.floor(dur / 86400 * 0.8 * 2) / 2) : 5, propulsion: { isp_s: 220 } }; commit(true);
+  })]));
+  formRoot.appendChild(grp('Phasing into slots', kids, '<b>Phasing Advice</b><br>Spreads satellites released together on one orbit into slots along it. Each lowers or raises its orbit briefly, drifts, and burns back; the planner sets the burns when you press Run.<br>• <b>Slots</b>: evenly spaced, or at offsets in degrees (one per satellite). First slot: blank to let the planner rotate the ring for the lowest Δv.<br>• <b>Strategy</b>: lowering moves a satellite ahead, raising makes it fall back.<br>• <b>Max days / Δv cap</b>: give one or both. With a cap alone the campaign is the shortest that fits.<br>• <b>Isp</b>: for the propellant column (mass stays constant in the run).<br>• <b>Trade lengths</b>: campaign lengths, comma-separated, planned for the trade chart.<br>The budget is under the run report; <b>Freeze into maneuvers</b> there writes the burns into the config.'));
   // manoeuvres
   var mans = Array.isArray(c.maneuvers) ? c.maneuvers : [], nm2 = satNames(c); kids = [];
   if (mans.length) {

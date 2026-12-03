@@ -64,6 +64,16 @@
         <p id="passSummary" class="muted"></p>
         <div class="tablewrap"><table id="passTable"><thead><tr><th>Station</th><th>AOS</th><th>LOS</th><th>Length</th><th>Max el.</th></tr></thead><tbody></tbody></table></div>
       </details>
+      <details id="phBox" hidden open>
+        <summary>Phasing budget</summary>
+        <p id="phSummary" class="muted"></p>
+        <div class="tablewrap"><table id="phTable"><thead><tr></tr></thead><tbody></tbody><tfoot></tfoot></table></div>
+        <div class="row">
+          <button id="phCsv">Save budget CSV</button>
+          <button id="phFreeze" title="Write the planned burns into the config as maneuvers and remove the phasing block">Freeze into maneuvers</button>
+        </div>
+        <p id="phNote" class="muted"></p>
+      </details>
       <div class="row">
         <button id="saveCsv" disabled>Download plan.csv</button>
         <button id="loadCsv">Open plan.csv</button>
@@ -76,7 +86,7 @@
 
   <div id="right">
   <div class="tabs" role="tablist" aria-label="View">
-    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
+    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="phasing" aria-selected="false">Phasing</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
   </div>
   <main id="stage">
     <canvas id="gl" aria-label="3D view of the parent body and satellites"></canvas>

@@ -102,6 +102,7 @@ td:last-child { white-space: normal; min-width: 96px; }
 .ok { color: var(--good); } .warn { color: var(--bad); }
 .dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1px solid #000; }
 
-#passBox summary { cursor: pointer; margin-top: 6px; }
+#passBox summary, #phBox summary { cursor: pointer; margin-top: 6px; }
+#phTable tfoot td { border-top: 1px solid #808080; background: var(--face); } #phTable tfoot .tot { font-weight: bold; }
 #passTable tbody tr { cursor: pointer; }
 #passTable tbody tr:hover td { background: #000080; color: #fff; }

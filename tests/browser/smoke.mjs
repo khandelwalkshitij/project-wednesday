@@ -91,6 +91,20 @@ async function suite(browser, url, tag) {
   const gcfg = JSON.parse(await page.inputValue('#config')); await page.click('#run'); await page.waitForFunction(() => !document.getElementById('run').disabled); await page.waitForTimeout(200);
   check(tag + ': ground stations: Add station writes ground_stations and the run is valid', gcfg.ground_stations.length === 4 && gcfg.ground_stations[3].name === 'GS-4' && (await page.$eval('#errors', e => e.hidden)), gcfg.ground_stations.length + ' stations');
 
+  // phasing: budget table, Phasing tab and trade CSV, budget CSV, Freeze into maneuvers, form group
+  await page.selectOption('#preset', { label: 'Earth: phasing a launch batch into six slots' });
+  await page.waitForFunction(() => !document.getElementById('run').disabled && !document.getElementById('phBox').hidden, null, { timeout: 180000 });
+  const phRows = await page.$$eval('#phTable tbody tr', r => r.length), phFoot = await page.$eval('#phTable tfoot', e => e.textContent);
+  await tab(page, 'phasing'); await page.waitForTimeout(400); await shot(page, OUT + '/' + tag + '-phasing.png');
+  const [tdl] = await Promise.all([page.waitForEvent('download'), domClick(page, '#saveChart')]); const tp = OUT + '/' + tag + '-' + tdl.suggestedFilename(); await tdl.saveAs(tp); const tl = fs.readFileSync(tp, 'utf8').trim().split('\n');
+  const [bdl] = await Promise.all([page.waitForEvent('download'), domClick(page, '#phCsv')]); const bp = OUT + '/' + tag + '-' + bdl.suggestedFilename(); await bdl.saveAs(bp); const bl = fs.readFileSync(bp, 'utf8').trim().split('\n');
+  check(tag + ': phasing: budget table with totals, trade CSV (3 lengths and this run) and budget CSV (6 rows and the total)', phRows === 6 && /m\/s/.test(phFoot) && tl[0] === 'kind,campaign_days,analytic_dv_m_s,refined_dv_m_s' && tl.length === 5 && bl.length === 8 && bl[7].startsWith('TOTAL'), phRows + ' rows, ' + (tl.length - 1) + ' trade rows, ' + (bl.length - 1) + ' budget rows');
+  const nBurns = await page.evaluate(() => OrbitalSim.core.parsePlanCsv(OrbitalSim.csv()).phasing.sats.reduce((s, r) => s + r.burns.length, 0));
+  await tab(page, 'globe'); await domClick(page, '#phFreeze'); await page.waitForTimeout(200);
+  const fz = JSON.parse(await page.inputValue('#config')), addPh = await page.$$eval('fieldset.fg button', b => b.some(x => x.textContent === 'Add phasing'));
+  await page.click('#run'); await page.waitForFunction(() => !document.getElementById('run').disabled, null, { timeout: 120000 }); await page.waitForTimeout(200);
+  check(tag + ': phasing: Freeze writes every burn as a maneuver, removes the phasing block, and the frozen config runs', !fz.phasing && fz.maneuvers.length === nBurns && addPh && (await page.$eval('#errors', e => e.hidden)) && (await page.$eval('#phBox', e => e.hidden)), nBurns + ' burns');
+
   // narrow screen
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300); await shot(page, OUT + '/' + tag + '-mobile.png');
   check(tag + ': no horizontal scroll at phone width', !(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)));

@@ -131,7 +131,8 @@ td:last-child { white-space: normal; min-width: 96px; }
 .ok { color: var(--good); } .warn { color: var(--bad); }
 .dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1px solid #000; }
 
-#passBox summary { cursor: pointer; margin-top: 6px; }
+#passBox summary, #phBox summary { cursor: pointer; margin-top: 6px; }
+#phTable tfoot td { border-top: 1px solid #808080; background: var(--face); } #phTable tfoot .tot { font-weight: bold; }
 #passTable tbody tr { cursor: pointer; }
 #passTable tbody tr:hover td { background: #000080; color: #fff; }
 
@@ -285,6 +286,7 @@ a.doclink { font-size: 0.92em; }
           <dt><code>satellites.pattern</code></dt><dd>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></dd>
           <dt><code>maneuvers[ ]</code></dt><dd>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></dd>
           <dt><code>ground_stations[ ]</code></dt><dd>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></dd>
+          <dt><code>phasing</code></dt><dd>Optional. Spreads a batch of satellites in one orbit plane into slots with drift-orbit burns, and reports the delta-v budget. <code>{"satellites", "slots", "assignment", "strategy", "max_days", "dv_cap_m_s", "slot_tolerance_m", "propulsion", "trade"}</code>. <a href="#config-reference--phasing" data-doc>Details</a></dd>
           <dt>More</dt><dd>Every field, with examples, and the plan.csv format: <a href="#config-reference" data-doc>Documentation tab, Config reference</a>.</dd>
           <!-- config-fields:end -->
         </dl>
@@ -300,6 +302,16 @@ a.doclink { font-size: 0.92em; }
         <p id="passSummary" class="muted"></p>
         <div class="tablewrap"><table id="passTable"><thead><tr><th>Station</th><th>AOS</th><th>LOS</th><th>Length</th><th>Max el.</th></tr></thead><tbody></tbody></table></div>
       </details>
+      <details id="phBox" hidden open>
+        <summary>Phasing budget</summary>
+        <p id="phSummary" class="muted"></p>
+        <div class="tablewrap"><table id="phTable"><thead><tr></tr></thead><tbody></tbody><tfoot></tfoot></table></div>
+        <div class="row">
+          <button id="phCsv">Save budget CSV</button>
+          <button id="phFreeze" title="Write the planned burns into the config as maneuvers and remove the phasing block">Freeze into maneuvers</button>
+        </div>
+        <p id="phNote" class="muted"></p>
+      </details>
       <div class="row">
         <button id="saveCsv" disabled>Download plan.csv</button>
         <button id="loadCsv">Open plan.csv</button>
@@ -312,7 +324,7 @@ a.doclink { font-size: 0.92em; }
 
   <div id="right">
   <div class="tabs" role="tablist" aria-label="View">
-    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
+    <button role="tab" data-v="globe" aria-selected="true">3D globe</button><button role="tab" data-v="map" aria-selected="false">Mercator map</button><button role="tab" data-v="ltan" aria-selected="false">LTAN drift</button><button role="tab" data-v="alt" aria-selected="false">Altitude drift</button><button role="tab" data-v="beta" aria-selected="false">Beta angle</button><button role="tab" data-v="ecl" aria-selected="false">Eclipse</button><button role="tab" data-v="range" aria-selected="false">Range</button><button role="tab" data-v="passes" aria-selected="false">Passes</button><button role="tab" data-v="phasing" aria-selected="false">Phasing</button><button role="tab" data-v="docs" aria-selected="false">Documentation</button>
   </div>
   <main id="stage">
     <canvas id="gl" aria-label="3D view of the parent body and satellites"></canvas>
@@ -497,14 +509,14 @@ a.doclink { font-size: 0.92em; }
     return Math.round(Date.UTC(y, m - 1, d) / 864e5) - 10957;
   }
   function setLeapSeconds(obj, rawText) {
-    var days = [], dat = [], thr = [];
+    var days2 = [], dat = [], thr = [];
     obj.entries.forEach(function(e) {
       var p = e[0].split("-").map(Number), dn = dayNumber(p[0], p[1], p[2]);
-      days.push(dn);
+      days2.push(dn);
       dat.push(e[1]);
       thr.push(dn * 86400 - 43200 + e[1]);
     });
-    leap = { name: obj.name, version: obj.version, source: obj.source, days, dat, thr, checksum: crc32(rawText || JSON.stringify(obj)) };
+    leap = { name: obj.name, version: obj.version, source: obj.source, days: days2, dat, thr, checksum: crc32(rawText || JSON.stringify(obj)) };
   }
   function datForDay(dn) {
     var i = -1;
@@ -519,8 +531,8 @@ a.doclink { font-size: 0.92em; }
   function tdbMinusTt(tt) {
     var t = tt / (86400 * 365250), w = 0;
     for (var k = TDB_TERMS.length - 1; k >= 0; k--) {
-      var g = TDB_TERMS[k], s = 0;
-      for (var j = 0; j < g.length; j++) s += g[j][0] * Math.sin(g[j][1] * t + g[j][2]);
+      var g2 = TDB_TERMS[k], s = 0;
+      for (var j = 0; j < g2.length; j++) s += g2[j][0] * Math.sin(g2[j][1] * t + g2[j][2]);
       w = w * t + s;
     }
     return w;
@@ -560,12 +572,12 @@ a.doclink { font-size: 0.92em; }
   function formatUtc(tt) {
     var tai = tt - 32.184, i = leapIndexForTai(tai), inLeap = i + 1 < leap.thr.length && tai >= leap.thr[i + 1] - 1;
     var u = tai - leap.dat[i] - (inLeap ? 1 : 0);
-    var ms = Math.round((u + 43200) * 1e3), days = Math.floor(ms / 864e5), r = ms - days * 864e5;
+    var ms = Math.round((u + 43200) * 1e3), days2 = Math.floor(ms / 864e5), r = ms - days2 * 864e5;
     if (inLeap && r < 864e5 - 1e3) {
-      days -= 1;
+      days2 -= 1;
       r = 864e5 - 1;
     }
-    var dt = new Date((days + 10957) * 864e5), hh = Math.floor(r / 36e5), mm = Math.floor(r / 6e4) % 60, ss = Math.floor(r / 1e3) % 60 + (inLeap ? 1 : 0), ml = r % 1e3;
+    var dt = new Date((days2 + 10957) * 864e5), hh = Math.floor(r / 36e5), mm = Math.floor(r / 6e4) % 60, ss = Math.floor(r / 1e3) % 60 + (inLeap ? 1 : 0), ml = r % 1e3;
     return dt.getUTCFullYear() + "-" + p2(dt.getUTCMonth() + 1) + "-" + p2(dt.getUTCDate()) + "T" + p2(hh) + ":" + p2(mm) + ":" + p2(ss) + "." + ("00" + ml).slice(-3) + "Z";
   }
   function parseDuration(v, path) {
@@ -984,9 +996,9 @@ a.doclink { font-size: 0.92em; }
   var j3oj2 = j3 / j2;
   var x2o3 = 2 / 3;
   var xpdotp = 1440 / (2 * pi);
-  function days2mdhms(year, days) {
+  function days2mdhms(year, days2) {
     var lmonth = [31, year % 4 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    var dayofyr = Math.floor(days);
+    var dayofyr = Math.floor(days2);
     var i = 1;
     var inttemp = 0;
     while (dayofyr > inttemp + lmonth[i - 1] && i < 12) {
@@ -995,7 +1007,7 @@ a.doclink { font-size: 0.92em; }
     }
     var mon = i;
     var day = dayofyr - inttemp;
-    var temp = (days - dayofyr) * 24;
+    var temp = (days2 - dayofyr) * 24;
     var hr = Math.floor(temp);
     temp = (temp - hr) * 60;
     var minute = Math.floor(temp);
@@ -1031,7 +1043,7 @@ a.doclink { font-size: 0.92em; }
   }
   function dpper(satrec, options) {
     var e3 = satrec.e3, ee2 = satrec.ee2, peo = satrec.peo, pgho = satrec.pgho, pho = satrec.pho, pinco = satrec.pinco, plo = satrec.plo, se2 = satrec.se2, se3 = satrec.se3, sgh2 = satrec.sgh2, sgh3 = satrec.sgh3, sgh4 = satrec.sgh4, sh2 = satrec.sh2, sh3 = satrec.sh3, si2 = satrec.si2, si3 = satrec.si3, sl2 = satrec.sl2, sl3 = satrec.sl3, sl4 = satrec.sl4, t = satrec.t, xgh2 = satrec.xgh2, xgh3 = satrec.xgh3, xgh4 = satrec.xgh4, xh2 = satrec.xh2, xh3 = satrec.xh3, xi2 = satrec.xi2, xi3 = satrec.xi3, xl2 = satrec.xl2, xl3 = satrec.xl3, xl4 = satrec.xl4, zmol = satrec.zmol, zmos = satrec.zmos;
-    var init15 = options.init, opsmode = options.opsmode;
+    var init16 = options.init, opsmode = options.opsmode;
     var ep = options.ep, inclp = options.inclp, nodep = options.nodep, argpp = options.argpp, mp2 = options.mp;
     var alfdp;
     var betdp;
@@ -1059,7 +1071,7 @@ a.doclink { font-size: 0.92em; }
     var znl = 15835218e-11;
     var zel = 0.0549;
     zm = zmos + zns * t;
-    if (init15 === "y") {
+    if (init16 === "y") {
       zm = zmos;
     }
     zf = zm + 2 * zes * Math.sin(zm);
@@ -1072,7 +1084,7 @@ a.doclink { font-size: 0.92em; }
     var sghs = sgh2 * f2 + sgh3 * f3 + sgh4 * sinzf;
     var shs = sh2 * f2 + sh3 * f3;
     zm = zmol + znl * t;
-    if (init15 === "y") {
+    if (init16 === "y") {
       zm = zmol;
     }
     zf = zm + 2 * zel * Math.sin(zm);
@@ -1089,7 +1101,7 @@ a.doclink { font-size: 0.92em; }
     pl = sls + sll;
     pgh = sghs + sghl;
     ph = shs + shll;
-    if (init15 === "n") {
+    if (init16 === "n") {
       pe -= peo;
       pinc -= pinco;
       pl -= plo;
@@ -2672,7 +2684,7 @@ a.doclink { font-size: 0.92em; }
   var REENTRY_ALT = 8e4;
   function normalizeConfig(raw) {
     var E = [], W = [];
-    function isObj(o) {
+    function isObj2(o) {
       return o && typeof o === "object" && !Array.isArray(o);
     }
     function keys(o, allowed, path) {
@@ -2702,7 +2714,7 @@ a.doclink { font-size: 0.92em; }
       return v;
     }
     function kepOk(o, p, extra) {
-      var n0 = E.length;
+      var n02 = E.length;
       keys(o, ["type", "a_m", "e", "i_deg", "raan_deg", "argp_deg", "ta_deg"].concat(extra || []), p);
       num2(o, "a_m", p, { gt: 0 });
       num2(o, "e", p, { min: 0, lt: 1 });
@@ -2710,12 +2722,12 @@ a.doclink { font-size: 0.92em; }
       num2(o, "raan_deg", p);
       num2(o, "argp_deg", p);
       num2(o, "ta_deg", p);
-      return E.length === n0;
+      return E.length === n02;
     }
-    if (!isObj(raw)) throw new ConfigError(["config: must be a JSON object"]);
-    keys(raw, ["parent", "earth_orientation", "start_epoch", "duration", "end_epoch", "integrator", "output_step_s", "satellites", "force_model", "maneuvers", "ground_stations"], "");
+    if (!isObj2(raw)) throw new ConfigError(["config: must be a JSON object"]);
+    keys(raw, ["parent", "earth_orientation", "start_epoch", "duration", "end_epoch", "integrator", "output_step_s", "satellites", "force_model", "maneuvers", "ground_stations", "phasing"], "");
     var c = {}, pr = raw.parent;
-    if (!isObj(pr)) E.push("parent: required object");
+    if (!isObj2(pr)) E.push("parent: required object");
     else if (pr.shape === "custom") E.push('parent.shape: "custom" (mesh parent, SIM_004)' + NOT_BASELINE);
     else if (pr.shape === "earth_default") {
       keys(pr, ["shape"], "parent");
@@ -2724,7 +2736,7 @@ a.doclink { font-size: 0.92em; }
       keys(pr, ["shape", "radius_m", "density_kg_m3", "rotation"], "parent");
       c.parent = { shape: "sphere_uniform", radius: num2(pr, "radius_m", "parent", { gt: 0 }), density: num2(pr, "density_kg_m3", "parent", { gt: 0 }) };
       var ro = pr.rotation;
-      if (!isObj(ro)) E.push("parent.rotation: required object with spin_period_s, pole_ra_deg, pole_dec_deg, prime_meridian_deg");
+      if (!isObj2(ro)) E.push("parent.rotation: required object with spin_period_s, pole_ra_deg, pole_dec_deg, prime_meridian_deg");
       else {
         keys(ro, ["spin_period_s", "pole_ra_deg", "pole_dec_deg", "prime_meridian_deg"], "parent.rotation");
         c.parent.spinPeriod = num2(ro, "spin_period_s", "parent.rotation", { gt: 0 });
@@ -2734,7 +2746,7 @@ a.doclink { font-size: 0.92em; }
       }
     } else E.push('parent.shape: must be "sphere_uniform" or "earth_default"');
     if (raw.earth_orientation !== void 0) {
-      if (!isObj(raw.earth_orientation)) E.push("earth_orientation: must be an object");
+      if (!isObj2(raw.earth_orientation)) E.push("earth_orientation: must be an object");
       else if (c.parent && c.parent.shape !== "earth_default") E.push('earth_orientation: only applies to parent.shape "earth_default"');
       else {
         keys(raw.earth_orientation, ["dut1_s"], "earth_orientation");
@@ -2759,7 +2771,7 @@ a.doclink { font-size: 0.92em; }
       E.push(e.message);
     }
     var ig = raw.integrator;
-    if (!isObj(ig)) E.push('integrator: required object, e.g. {"type": "rk4", "time_step_s": 10} or {"type": "dop853", "rtol": 1e-10, "atol": 1e-6}');
+    if (!isObj2(ig)) E.push('integrator: required object, e.g. {"type": "rk4", "time_step_s": 10} or {"type": "dop853", "rtol": 1e-10, "atol": 1e-6}');
     else if (ig.type === "dop853") {
       keys(ig, ["type", "rtol", "atol", "max_step_s", "initial_step_s"], "integrator");
       c.integrator = "dop853";
@@ -2781,7 +2793,7 @@ a.doclink { font-size: 0.92em; }
     c.spaceWeather = null;
     var fm = raw.force_model;
     if (fm !== void 0 && fm !== "gravity_only") {
-      if (!isObj(fm)) E.push('force_model: must be "gravity_only" or an object such as {"drag": true, "srp": true}');
+      if (!isObj2(fm)) E.push('force_model: must be "gravity_only" or an object such as {"drag": true, "srp": true}');
       else {
         keys(fm, ["drag", "srp", "solar_drag", "third_body", "atmosphere", "space_weather"], "force_model");
         if (fm.third_body !== void 0 && typeof fm.third_body !== "boolean") E.push("force_model.third_body: must be true or false");
@@ -2800,7 +2812,7 @@ a.doclink { font-size: 0.92em; }
           else c.atmosphere = fm.atmosphere;
         }
         if (fm.space_weather !== void 0) {
-          if (!isObj(fm.space_weather)) E.push('force_model.space_weather: must be an object such as {"f107": 150, "f107a": 150, "ap": 15}');
+          if (!isObj2(fm.space_weather)) E.push('force_model.space_weather: must be an object such as {"f107": 150, "f107a": 150, "ap": 15}');
           else if (fm.atmosphere !== "nrlmsise00") E.push('force_model.space_weather: only used with "atmosphere": "nrlmsise00"');
           else {
             var sw = fm.space_weather, ov = {};
@@ -2815,13 +2827,13 @@ a.doclink { font-size: 0.92em; }
     }
     var sa = raw.satellites;
     c.sats = [];
-    if (!isObj(sa)) E.push("satellites: required object");
+    if (!isObj2(sa)) E.push("satellites: required object");
     else {
       keys(sa, ["count", "mass_kg", "cd", "cr", "area_m2", "names", "name_prefix", "orbits", "pattern"], "satellites");
       var ob = sa.orbits, pat = sa.pattern, N = sa.count, patOk = false;
       if (ob !== void 0 && pat !== void 0) E.push("satellites.orbits, satellites.pattern: give one or the other, not both");
       else if (pat !== void 0) {
-        if (!isObj(pat)) E.push("satellites.pattern: must be an object");
+        if (!isObj2(pat)) E.push("satellites.pattern: must be an object");
         else if (pat.type === "walker") {
           var n1 = E.length;
           keys(pat, ["type", "a_m", "e", "i_deg", "t", "p", "f", "raan0_deg", "ta0_deg", "argp_deg"], "satellites.pattern");
@@ -2840,9 +2852,9 @@ a.doclink { font-size: 0.92em; }
         } else if (pat.type === "train") {
           var n2 = E.length;
           keys(pat, ["type", "base", "offset"], "satellites.pattern");
-          if (!isObj(pat.base)) E.push("satellites.pattern.base: required Keplerian orbit");
+          if (!isObj2(pat.base)) E.push("satellites.pattern.base: required Keplerian orbit");
           else kepOk(pat.base, "satellites.pattern.base");
-          var ok = isObj(pat.offset) ? Object.keys(pat.offset) : [];
+          var ok = isObj2(pat.offset) ? Object.keys(pat.offset) : [];
           if (ok.length !== 1 || ["raan_deg", "ta_deg", "along_track_m"].indexOf(ok[0]) < 0) E.push("satellites.pattern.offset: give exactly one of raan_deg, ta_deg or along_track_m");
           else num2(pat.offset, ok[0], "satellites.pattern.offset");
           patOk = E.length === n2;
@@ -2875,7 +2887,7 @@ a.doclink { font-size: 0.92em; }
       } else if (!Array.isArray(ob) || ob.length !== N) E.push("satellites.orbits: must be a list of " + N + " initial orbits (one per satellite), found " + (Array.isArray(ob) ? ob.length : "none"));
       else ob.forEach(function(o, i2) {
         var p = "satellites.orbits[" + i2 + "]", st2 = null, own = ["mass_kg", "cd", "cr", "area_m2"];
-        if (!isObj(o)) {
+        if (!isObj2(o)) {
           E.push(p + ": must be an object");
           return;
         }
@@ -2915,19 +2927,19 @@ a.doclink { font-size: 0.92em; }
       else if (!Array.isArray(gsl)) E.push('ground_stations: must be a list of stations such as {"name": "BLR", "lat_deg": 12.97, "lon_deg": 77.59}');
       else {
         if (gsl.length > 50) E.push("ground_stations: at most 50 stations (found " + gsl.length + ")");
-        gsl.forEach(function(g, j) {
+        gsl.forEach(function(g2, j) {
           var p = "ground_stations[" + j + "]";
-          if (!isObj(g)) {
+          if (!isObj2(g2)) {
             E.push(p + ": must be an object with name, lat_deg, lon_deg");
             return;
           }
-          keys(g, ["name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"], p);
-          var nm = g.name;
+          keys(g2, ["name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"], p);
+          var nm = g2.name;
           if (typeof nm !== "string" || !nm.trim() || /[,"\n\r#;=]/.test(nm)) E.push(p + ".name: must be non-empty text without commas, quotes, #, ; or =");
           else if (gnames.indexOf(nm.trim()) >= 0) E.push(p + '.name: duplicate name "' + nm.trim() + '"');
           else gnames.push(nm.trim());
-          var lat = num2(g, "lat_deg", p, { min: -90, max: 90 }), lon = num2(g, "lon_deg", p, { min: -180, max: 360 });
-          var alt = g.alt_m === void 0 ? 0 : num2(g, "alt_m", p, { min: -500, max: 2e4 }), mk2 = g.min_elevation_deg === void 0 ? 10 : num2(g, "min_elevation_deg", p, { min: 0, lt: 90 });
+          var lat = num2(g2, "lat_deg", p, { min: -90, max: 90 }), lon = num2(g2, "lon_deg", p, { min: -180, max: 360 });
+          var alt = g2.alt_m === void 0 ? 0 : num2(g2, "alt_m", p, { min: -500, max: 2e4 }), mk2 = g2.min_elevation_deg === void 0 ? 10 : num2(g2, "min_elevation_deg", p, { min: 0, lt: 90 });
           c.stations.push({ name: typeof nm === "string" ? nm.trim() : "", lat: lat * D2R, lon: lon * D2R, alt, mask: mk2 * D2R });
         });
       }
@@ -2939,7 +2951,7 @@ a.doclink { font-size: 0.92em; }
       if (!Array.isArray(raw.maneuvers)) E.push("maneuvers: must be a list");
       else raw.maneuvers.forEach(function(b, j) {
         var p = "maneuvers[" + j + "]", t, si = -1;
-        if (!isObj(b)) {
+        if (!isObj2(b)) {
           E.push(p + ": must be an object");
           return;
         }
@@ -2969,6 +2981,86 @@ a.doclink { font-size: 0.92em; }
           return a.t - b.t;
         });
       });
+    }
+    function numAt(arr, j, base, opt) {
+      var o = {};
+      o[base + "[" + j + "]"] = arr[j];
+      return num2(o, base + "[" + j + "]", "", opt);
+    }
+    c.phasing = null;
+    if (raw.phasing !== void 0) {
+      var ph = raw.phasing, pp = "phasing", n0 = E.length;
+      if (!isObj2(ph)) E.push('phasing: must be an object such as {"satellites": "all", "slots": {"type": "even"}, "max_days": 5}');
+      else {
+        keys(ph, ["satellites", "slots", "assignment", "strategy", "max_days", "dv_cap_m_s", "slot_tolerance_m", "propulsion", "trade"], pp);
+        var pidx = [];
+        if (ph.satellites === void 0 || ph.satellites === "all") pidx = c.sats.map(function(_, k) {
+          return k;
+        });
+        else if (!Array.isArray(ph.satellites)) E.push('phasing.satellites: must be "all" or a list of satellite names');
+        else ph.satellites.forEach(function(nm, j) {
+          var k = -1;
+          c.sats.forEach(function(s, q) {
+            if (s.name === nm) k = q;
+          });
+          if (k < 0) E.push("phasing.satellites[" + j + ']: no satellite named "' + nm + '"');
+          else if (pidx.indexOf(k) >= 0) E.push("phasing.satellites[" + j + ']: "' + nm + '" is listed twice');
+          else pidx.push(k);
+        });
+        if (pidx.length < 2 && E.length === n0) E.push("phasing.satellites: phasing needs at least 2 satellites");
+        var sl = ph.slots === void 0 ? { type: "even" } : ph.slots, slots = { type: "even", first: null, offsets: null };
+        if (!isObj2(sl)) E.push('phasing.slots: must be an object such as {"type": "even"}');
+        else {
+          if (sl.type === "even") keys(sl, ["type", "first_deg"], "phasing.slots");
+          else if (sl.type === "explicit") {
+            keys(sl, ["type", "first_deg", "offsets_deg"], "phasing.slots");
+            slots.type = "explicit";
+            if (!Array.isArray(sl.offsets_deg) || sl.offsets_deg.length !== pidx.length) E.push("phasing.slots.offsets_deg: must be a list of " + pidx.length + " angles in degrees (one slot per phased satellite)");
+            else {
+              slots.offsets = sl.offsets_deg.map(function(v, j) {
+                return numAt(sl.offsets_deg, j, "phasing.slots.offsets_deg", { min: 0, lt: 360 }) * D2R;
+              });
+              slots.offsets.forEach(function(v, j) {
+                for (var q = 0; q < j; q++) if (Math.abs(v - slots.offsets[q]) < 1e-9) E.push("phasing.slots.offsets_deg[" + j + "]: same slot as offsets_deg[" + q + "]");
+              });
+            }
+          } else E.push('phasing.slots.type: must be "even" or "explicit"');
+          if (sl.first_deg !== void 0 && sl.first_deg !== "optimize") slots.first = num2(sl, "first_deg", "phasing.slots", { min: -360, max: 360 }) * D2R;
+        }
+        var asg = ph.assignment === void 0 ? "min_total_dv" : ph.assignment, strat = ph.strategy === void 0 ? "either" : ph.strategy;
+        if (asg !== "min_total_dv" && asg !== "in_order") E.push('phasing.assignment: must be "min_total_dv" or "in_order"');
+        if (["lower", "raise", "either"].indexOf(strat) < 0) E.push('phasing.strategy: must be "lower", "raise" or "either"');
+        var md = ph.max_days === void 0 ? null : num2(ph, "max_days", pp, { gt: 0, max: 365 }), cap = ph.dv_cap_m_s === void 0 ? null : num2(ph, "dv_cap_m_s", pp, { gt: 0, max: 1e4 });
+        if (md === null && cap === null) E.push("phasing.max_days, phasing.dv_cap_m_s: give at least one (the campaign length, the delta-v cap per satellite, or both)");
+        var tolm = ph.slot_tolerance_m === void 0 ? 1e3 : num2(ph, "slot_tolerance_m", pp, { gt: 0 }), isp = null;
+        if (ph.propulsion !== void 0) {
+          if (!isObj2(ph.propulsion)) E.push('phasing.propulsion: must be an object such as {"isp_s": 220}');
+          else {
+            keys(ph.propulsion, ["isp_s"], "phasing.propulsion");
+            isp = num2(ph.propulsion, "isp_s", "phasing.propulsion", { gt: 0, max: 1e5 });
+          }
+        }
+        var trade = null;
+        if (ph.trade !== void 0) {
+          if (!isObj2(ph.trade)) E.push('phasing.trade: must be an object such as {"max_days": [2, 5, 10]}');
+          else {
+            keys(ph.trade, ["max_days"], "phasing.trade");
+            if (!Array.isArray(ph.trade.max_days) || !ph.trade.max_days.length || ph.trade.max_days.length > 20) E.push("phasing.trade.max_days: must be a list of 1 to 20 campaign lengths in days");
+            else trade = ph.trade.max_days.map(function(v, j) {
+              return numAt(ph.trade.max_days, j, "phasing.trade.max_days", { gt: 0, max: 365 });
+            }).sort(function(a, b) {
+              return a - b;
+            });
+          }
+        }
+        if (c.duration && md !== null && md * 86400 > c.duration) E.push("phasing.max_days: the campaign (" + md + " days) must fit in the run; give a duration of at least " + md + " days plus one orbit");
+        if (raw.maneuvers !== void 0 && Array.isArray(raw.maneuvers)) raw.maneuvers.forEach(function(b, j) {
+          pidx.forEach(function(k) {
+            if (isObj2(b) && b.sat === c.sats[k].name) E.push("maneuvers[" + j + '].sat: "' + b.sat + '" is phased, so the planner sets its burns. Remove this maneuver, or take the satellite out of phasing.satellites');
+          });
+        });
+        if (E.length === n0) c.phasing = { sats: pidx, slots, assignment: asg, strategy: strat, maxDays: md, dvCap: cap, tol: tolm, isp, trade };
+      }
     }
     if (!E.length) {
       var P = makeParent(c.parent), pole = P.poleAt(c.epoch.tt);
@@ -3082,8 +3174,8 @@ a.doclink { font-size: 0.92em; }
     return Math.exp(r / (1 + 0.5 * (Math.exp(e1) + Math.exp(e2))));
   }
   function scalh(alt, xm, temp) {
-    var g = gsurf / Math.pow(1 + alt / re, 2);
-    return 831.4 * temp / (g * xm);
+    var g2 = gsurf / Math.pow(1 + alt / re, 2);
+    return 831.4 * temp / (g2 * xm);
   }
   function dnet(dd_, dm, zhm, xmm, xm) {
     var a = zhm / (xmm - xm);
@@ -3687,6 +3779,599 @@ a.doclink { font-size: 0.92em; }
     return p2(Math.floor(x / 3600)) + ":" + p2(Math.floor(x / 60) % 60) + ":" + p2(x % 60);
   }
 
+  // src/core/phasing.js
+  var G0 = 9.80665;
+  function propellantMass(m, dv, isp) {
+    return -m * Math.expm1(-dv / (G0 * isp));
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function unit(a) {
+    var n = Math.hypot(a[0], a[1], a[2]);
+    return [a[0] / n, a[1] / n, a[2] / n];
+  }
+  function dot(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+  function wrapPi(x) {
+    return Math.atan2(Math.sin(x), Math.cos(x));
+  }
+  function inPlaneAngle(s, p) {
+    var r = [s[0], s[1], s[2]], ru = unit(r), hu = unit(cross(r, [s[3], s[4], s[5]])), tu = cross(hu, ru);
+    return Math.atan2(dot(p, tu), dot(p, ru));
+  }
+  function phaseChange(x, strategy) {
+    x = wrapPi(x);
+    if (Math.abs(x) < 1e-12) return 0;
+    if (strategy === "lower") return x < 0 ? x + TWO_PI : x;
+    if (strategy === "raise") return x > 0 ? x - TWO_PI : x;
+    return x;
+  }
+  function mod2pi(x) {
+    x = x % TWO_PI;
+    return x < 0 ? x + TWO_PI : x;
+  }
+  function oneWayMap(theta, offs, phi, strategy) {
+    var N = theta.length, sat = [], slot = [], m = new Array(N), used = new Array(N), i, j = 0;
+    for (i = 0; i < N; i++) {
+      sat.push(i);
+      slot.push(i);
+    }
+    var a = theta.map(function(t) {
+      return mod2pi(t);
+    }), b = offs.map(function(o) {
+      return mod2pi(phi + o);
+    });
+    if (strategy === "raise") {
+      a = a.map(function(v) {
+        return -v;
+      });
+      b = b.map(function(v) {
+        return -v;
+      });
+    }
+    sat.sort(function(p, q) {
+      return a[p] - a[q];
+    });
+    slot.sort(function(p, q) {
+      return b[p] - b[q];
+    });
+    var k = 0;
+    for (j = 0; j < N; j++) if (k < N && a[sat[k]] <= b[slot[j]] + 1e-12) {
+      m[sat[k]] = slot[j];
+      used[j] = true;
+      k++;
+    }
+    for (j = 0; j < N; j++) if (!used[j]) {
+      m[sat[k]] = slot[j];
+      k++;
+    }
+    return m;
+  }
+  function arrangeSlots(theta, offs, strategy, assignment, first) {
+    var N = theta.length, cands = [], j, s, q;
+    var fixed = first !== null && first !== void 0;
+    var phisFor = function(m2) {
+      return fixed ? [first] : theta.map(function(th, i) {
+        return th - offs[m2[i]];
+      });
+    };
+    var ident = theta.map(function(_, i) {
+      return i;
+    });
+    phisFor(ident).forEach(function(phi) {
+      cands.push([ident, phi]);
+    });
+    if (assignment !== "in_order" && N > 1) {
+      if (strategy === "either") {
+        var bySat = ident.slice().sort(function(a, b) {
+          return mod2pi(theta[a]) - mod2pi(theta[b]);
+        });
+        var bySlot = offs.map(function(_, i) {
+          return i;
+        }).sort(function(a, b) {
+          return offs[a] - offs[b];
+        });
+        for (s = 0; s < N; s++) {
+          var m = new Array(N);
+          for (j = 0; j < N; j++) m[bySat[j]] = bySlot[(j + s) % N];
+          phisFor(m).forEach(function(phi) {
+            cands.push([m, phi]);
+          });
+        }
+      } else {
+        var phis = fixed ? [first] : [];
+        if (!fixed) for (q = 0; q < N; q++) for (j = 0; j < N; j++) phis.push(theta[q] - offs[j]);
+        phis.forEach(function(phi) {
+          cands.push([oneWayMap(theta, offs, phi, strategy), phi]);
+        });
+      }
+    }
+    var best = null;
+    cands.forEach(function(cd) {
+      var m2 = cd[0], phi = cd[1], tot = 0, mx = 0, d = [], i;
+      for (i = 0; i < N; i++) {
+        var x = phaseChange(phi + offs[m2[i]] - theta[i], strategy);
+        d.push(x);
+        tot += Math.abs(x);
+        mx = Math.max(mx, Math.abs(x));
+      }
+      var ph = mod2pi(phi);
+      if (!best || tot < best.tot - 1e-12 || Math.abs(tot - best.tot) <= 1e-12 && (mx < best.mx - 1e-12 || Math.abs(mx - best.mx) <= 1e-12 && ph < best.phi - 1e-12))
+        best = { tot, mx, phi: ph, slotOf: m2.slice(), dth: d };
+    });
+    return best;
+  }
+  function driftGuess(dth, a, n, t1, tMax) {
+    var k = Math.floor((n * (tMax - t1) + dth) / TWO_PI), td = (TWO_PI * k - dth) / n;
+    if (k < 1 || td <= 0) return null;
+    var da = -(2 / 3) * a * dth / (n * td), dv1 = n * da / 2;
+    return { k, td, t1, t2: t1 + td, da, dv1, dv2: -dv1, dvTotal: 2 * Math.abs(dv1) };
+  }
+  function solve(A2, b) {
+    var n = b.length, M = A2.map(function(r, i2) {
+      return r.concat([b[i2]]);
+    }), i, j, k;
+    for (i = 0; i < n; i++) {
+      var p = i;
+      for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+      var t = M[i];
+      M[i] = M[p];
+      M[p] = t;
+      if (!M[i][i]) return null;
+      for (j = i + 1; j < n; j++) {
+        var f = M[j][i] / M[i][i];
+        for (k = i; k <= n; k++) M[j][k] -= f * M[i][k];
+      }
+    }
+    var x = new Array(n);
+    for (i = n - 1; i >= 0; i--) {
+      var s = M[i][n];
+      for (k = i + 1; k < n; k++) s -= M[i][k] * x[k];
+      x[i] = s / M[i][i];
+    }
+    return x;
+  }
+  function fitPhase(ts, ys, t0, T2, w) {
+    var N = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], r = [0, 0, 0, 0], i, j, k;
+    for (i = 0; i < ts.length; i++) {
+      var u = ts[i] - t0, f = [1, u / T2, Math.cos(w * u), Math.sin(w * u)];
+      for (j = 0; j < 4; j++) {
+        r[j] += f[j] * ys[i];
+        for (k = 0; k < 4; k++) N[j][k] += f[j] * f[k];
+      }
+    }
+    return solve(N, r);
+  }
+  function* planPhasing(c, simulateFn) {
+    var cfg = c.phasing, P = makeParent(c.parent), mu2 = P.mu, idx = cfg.sats, N = idx.length, warnings = [], E = [];
+    var lean = function(sats2, burns, tEnd, step) {
+      var cc = Object.assign({}, c, { sats: sats2, burns, duration: tEnd, outStep: step, stations: [], phasing: null });
+      cc.nOut = Math.floor(tEnd / step + 1e-9) + 1;
+      cc.nSteps = c.integrator === "rk4" ? Math.ceil(tEnd / c.dt - 1e-9) : 0;
+      var g2 = simulateFn(null, { cfg: cc }), q2;
+      do {
+        q2 = g2.next();
+      } while (!q2.done);
+      return q2.value;
+    };
+    var els = idx.map(function(i) {
+      return stateToKep(mu2, c.sats[i].state);
+    }), sa = 0, si = 0, sO = [0, 0], sE = [0, 0], sU = [0, 0], sm = 0, scd = 0, sar = 0, nar = 0;
+    els.forEach(function(el3, q2) {
+      var s = c.sats[idx[q2]], u2 = el3.argp + el3.ta;
+      sa += el3.a;
+      si += el3.i;
+      sO[0] += Math.cos(el3.raan);
+      sO[1] += Math.sin(el3.raan);
+      sE[0] += el3.e * Math.cos(el3.argp);
+      sE[1] += el3.e * Math.sin(el3.argp);
+      sU[0] += Math.cos(u2);
+      sU[1] += Math.sin(u2);
+      sm += s.mass;
+      scd += s.cd;
+      if (s.area !== null && s.area !== void 0) {
+        sar += s.area;
+        nar++;
+      }
+    });
+    var aR = sa / N, eR = Math.hypot(sE[0], sE[1]) / N, wR = Math.atan2(sE[1], sE[0]), uR = Math.atan2(sU[1], sU[0]);
+    if (!(aR > 0 && eR < 1)) throw new ConfigError(["phasing.satellites: the batch is not on a closed orbit"]);
+    var ref = {
+      name: "reference",
+      mass: sm / N,
+      cd: scd / N,
+      area: nar ? sar / nar : null,
+      cr: c.sats[idx[0]].cr,
+      state: kepToState(mu2, aR, eR, si / N, Math.atan2(sO[1], sO[0]), wR, uR - wR)
+    };
+    var nK = Math.sqrt(mu2 / (aR * aR * aR)), TK = TWO_PI / nK;
+    var hRef = Math.min(60, TK / 200);
+    els.forEach(function(el3, q2) {
+      var hs = unit(cross(c.sats[idx[q2]].state.slice(0, 3), c.sats[idx[q2]].state.slice(3, 6))), hr = unit(cross(ref.state.slice(0, 3), ref.state.slice(3, 6)));
+      var off = Math.acos(Math.max(-1, Math.min(1, dot(hs, hr)))) * R2D;
+      if (off > 0.5) warnings.push('"' + c.sats[idx[q2]].name + '" is ' + off.toFixed(2) + " deg out of the batch's mean orbit plane. Phasing moves satellites within the plane; its slot error includes the offset.");
+    });
+    var t1 = TK / 4, theta = idx.map(function(i) {
+      return inPlaneAngle(ref.state, c.sats[i].state);
+    });
+    var offs = cfg.slots.type === "even" ? idx.map(function(_, k2) {
+      return TWO_PI * k2 / N;
+    }) : cfg.slots.offsets.slice();
+    var ar = arrangeSlots(theta, offs, cfg.strategy, cfg.assignment, cfg.slots.first), dthMax = Math.max.apply(null, ar.dth.map(Math.abs));
+    var tCamp;
+    if (cfg.maxDays !== null) tCamp = cfg.maxDays * 86400;
+    else {
+      tCamp = t1 + 2 / 3 * aR * dthMax / cfg.dvCap + 2 * TK;
+    }
+    var tRef = Math.max(c.duration, tCamp, cfg.trade ? cfg.trade[cfg.trade.length - 1] * 86400 : 0) + 4 * TK;
+    yield 0.01;
+    var refRun = lean([ref], [[]], tRef, hRef), refTr = refRun.tracks[0];
+    if (refRun.impacts.length) throw new ConfigError(["phasing: the batch's mean orbit re-enters or hits the surface before the end of the campaign"]);
+    var uu = [], oo = [], tt = [], k, buf = new Float64Array(6), prevU = null, prevO = null;
+    for (k = 0; k < refTr.t.length; k++) {
+      var el2 = stateToKep(mu2, refTr.y.subarray(6 * k, 6 * k + 6)), u = el2.argp + el2.ta, o = el2.raan;
+      if (prevU !== null) {
+        u = prevU + wrapPi(u - prevU);
+        o = prevO + wrapPi(o - prevO);
+      }
+      uu.push(u);
+      oo.push(o);
+      tt.push(refTr.t[k]);
+      prevU = u;
+      prevO = o;
+    }
+    var nBar = fitLine(tt, uu)[0], dOmega = fitLine(tt, oo)[0], T2 = TWO_PI / nBar;
+    function slotState(ang, t, out) {
+      var tau = wrapPi(ang) / nBar, cz = Math.cos(-dOmega * tau), sz = Math.sin(-dOmega * tau);
+      interpState(refTr, t + tau, buf);
+      out[0] = cz * buf[0] - sz * buf[1];
+      out[1] = sz * buf[0] + cz * buf[1];
+      out[2] = buf[2];
+      out[3] = cz * buf[3] - sz * buf[4];
+      out[4] = sz * buf[3] + cz * buf[4];
+      out[5] = buf[5];
+      return out;
+    }
+    var cs = new Float64Array(6);
+    function slotErr(ang, t, p) {
+      slotState(ang, t, cs);
+      return inPlaneAngle(cs, p) * Math.hypot(cs[0], cs[1], cs[2]);
+    }
+    if (cfg.maxDays === null) tCamp = t1 + 2 / 3 * aR * dthMax / cfg.dvCap + 2 * T2;
+    var floorAlt = P.shape === "earth_default" ? 15e4 : 0.02 * P.radius;
+    function guessAll(tEnd) {
+      return idx.map(function(i, q2) {
+        var dth = ar.dth[q2], g2 = Math.abs(dth) < 1e-12 ? { k: 1, td: T2, t1, t2: t1 + T2, da: 0, dv1: 0, dv2: 0, dvTotal: 0 } : driftGuess(dth, aR, nBar, t1, tEnd - 3 * T2 / 4);
+        return g2;
+      });
+    }
+    var guesses = guessAll(tCamp);
+    guesses.forEach(function(g2, q2) {
+      var nm = c.sats[idx[q2]].name, dth = ar.dth[q2];
+      if (!g2) {
+        var need = (t1 + 3 * T2 / 4 + (TWO_PI - dth) / nBar) / 86400;
+        E.push((cfg.maxDays !== null ? "phasing.max_days" : "phasing.dv_cap_m_s") + ': "' + nm + '" needs at least one drift orbit: give max_days of at least ' + need.toFixed(2));
+        return;
+      }
+      if (cfg.dvCap !== null && cfg.maxDays !== null && g2.dvTotal > cfg.dvCap) {
+        var tNeed = (t1 + 3 * T2 / 4 + 2 / 3 * aR * Math.abs(dth) / cfg.dvCap + T2) / 86400;
+        E.push('phasing.dv_cap_m_s: "' + nm + '" needs about ' + g2.dvTotal.toFixed(2) + " m/s to reach its slot within max_days = " + cfg.maxDays + ". Raise dv_cap_m_s to at least " + (Math.ceil(g2.dvTotal * 100) / 100).toFixed(2) + ", or max_days to at least " + tNeed.toFixed(2));
+      }
+      var rp = aR * (1 - eR) + Math.min(0, 2 * g2.da);
+      if (rp - P.radius < floorAlt) {
+        var daMax = Math.max(1, (aR * (1 - eR) - P.radius - floorAlt) / 2), tMin = (t1 + 3 * T2 / 4 + 2 / 3 * aR * Math.abs(dth) / (nBar * daMax)) / 86400;
+        E.push('phasing.max_days: the drift orbit of "' + nm + '" would dip to ' + ((rp - P.radius) / 1e3).toFixed(0) + " km, below the " + (floorAlt / 1e3).toFixed(0) + " km floor. Give max_days of at least " + tMin.toFixed(2) + (cfg.strategy !== "raise" ? ', or use strategy "raise"' : ""));
+      }
+    });
+    if (!E.length) {
+      var tEndAll = Math.max.apply(null, guesses.map(function(g2) {
+        return g2.t2;
+      })) + T2 / 2 + T2;
+      if (c.duration < tEndAll - 1) E.push("duration: the phasing campaign ends after " + ((tEndAll - T2) / 86400).toFixed(2) + " days; give a duration of at least " + Math.ceil(tEndAll / 3600) + " hours (the campaign plus one orbit) so the slot errors can be measured");
+    }
+    if (E.length) throw new ConfigError(E);
+    var hOut = Math.min(60, T2 / 120), tol = cfg.tol, work = 0, totalWork = N * (cfg.trade ? 1 + cfg.trade.length : 1);
+    function burnsOf(x) {
+      if (!x[1] && !x[3] && !x[4] && !x[5]) return [];
+      return [{ t: x[0], dv: [0, x[1], 0], frame: "lvlh" }, { t: x[2], dv: [x[4], x[3], 0], frame: "lvlh" }, { t: x[2] + T2 / 2, dv: [0, x[5], 0], frame: "lvlh" }];
+    }
+    function lastBurn(x) {
+      return x[2] + T2 / 2;
+    }
+    function dvSum(x) {
+      return Math.abs(x[1]) + Math.hypot(x[3], x[4]) + Math.abs(x[5]);
+    }
+    function evaluate(q2, x, tb) {
+      var sat = c.sats[idx[q2]], ang = ar.phi + offs[ar.slotOf[q2]], tL = lastBurn(x), r = lean([sat], [burnsOf(x)], tL + 2 * T2 + 3 * hOut, hOut);
+      var tr = r.tracks[0], ts = [], ys = [], worst = 0, p = [0, 0, 0];
+      if (r.impacts.length) return { F: [Infinity, Infinity, Infinity, Infinity], worst: Infinity, impact: true };
+      for (var j = 0; j < tr.t.length; j++) {
+        var t = tr.t[j];
+        if (t <= tL + 1e-6) continue;
+        p[0] = tr.y[6 * j];
+        p[1] = tr.y[6 * j + 1];
+        p[2] = tr.y[6 * j + 2];
+        var d = slotErr(ang, t, p);
+        ts.push(t);
+        ys.push(d);
+        if (t <= tL + T2 + 1e-6) worst = Math.max(worst, Math.abs(d));
+      }
+      return { F: fitPhase(ts, ys, tb, T2, nBar), worst };
+    }
+    function norm(F) {
+      return Math.hypot(F[0], F[1], F[2], F[3]);
+    }
+    var U = [1, 2, 3, 4, 5], H = [1e-3, 30, 1e-3, 1e-3, 1e-3], W = [1, 10, 1, 0.25, 1];
+    function refine(q2, g2) {
+      var x = [g2.t1, g2.dv1, g2.t2, g2.dv2, 0, 0], tb = lastBurn(x), ev = evaluate(q2, x, tb), best = { x: x.slice(), ev }, it, j, i2, k2;
+      if (ev.impact) return { x, worst: Infinity, F: ev.F, iterations: 0, converged: false, impact: true };
+      var J = U.map(function() {
+        return [0, 0, 0, 0, 0];
+      }).slice(0, 4);
+      function jac() {
+        for (j = 0; j < 5; j++) {
+          var xp = x.slice();
+          xp[U[j]] += H[j];
+          var Fp = evaluate(q2, xp, tb).F;
+          for (i2 = 0; i2 < 4; i2++) J[i2][j] = Fp[i2] - ev.F[i2];
+        }
+      }
+      function step(F) {
+        var M = [0, 1, 2, 3].map(function(a) {
+          return [0, 1, 2, 3].map(function(b) {
+            var v = 0;
+            for (k2 = 0; k2 < 5; k2++) v += J[a][k2] * W[k2] * W[k2] * J[b][k2];
+            return v;
+          });
+        });
+        var y = solve(M, F.map(function(f) {
+          return -f;
+        }));
+        if (!y) return null;
+        return [0, 1, 2, 3, 4].map(function(k3) {
+          var v = 0;
+          for (var a = 0; a < 4; a++) v += J[a][k3] * y[a];
+          return W[k3] * W[k3] * v;
+        });
+      }
+      function done(e) {
+        return Math.abs(e.F[0]) < 0.05 * tol && Math.abs(e.F[1]) < 0.01 * tol && Math.hypot(e.F[2], e.F[3]) < 0.1 * tol && e.worst < 0.5 * tol;
+      }
+      var needJ = true;
+      for (it = 1; it <= 12 && !done(ev); it++) {
+        var justJ = needJ;
+        if (needJ) {
+          jac();
+          needJ = false;
+        }
+        var dz = step(ev.F);
+        if (!dz) break;
+        var lim = [Math.max(0.5 * Math.abs(x[1]), 0.5), T2 / 4, Math.max(0.5 * Math.abs(x[3]), 0.5), 0.5, 0.5], sc = 1;
+        for (j = 0; j < 5; j++) sc = Math.min(sc, lim[j] / Math.max(1e-30, Math.abs(dz[j] * H[j])));
+        var xn, en, tries = 0;
+        do {
+          xn = x.slice();
+          for (j = 0; j < 5; j++) xn[U[j]] += sc * dz[j] * H[j];
+          xn[2] = Math.max(xn[0] + T2 / 2, xn[2]);
+          en = evaluate(q2, xn, tb);
+          sc /= 2;
+          tries++;
+        } while ((en.impact || norm(en.F) > norm(ev.F)) && tries < 4);
+        if (en.impact || norm(en.F) > norm(ev.F)) {
+          if (justJ) break;
+          needJ = true;
+          continue;
+        }
+        var dzr = U.map(function(m2, k3) {
+          return (xn[m2] - x[m2]) / H[k3];
+        }), dd = dzr.reduce(function(a, v) {
+          return a + v * v;
+        }, 0);
+        if (dd > 0) for (i2 = 0; i2 < 4; i2++) {
+          var rr = en.F[i2] - ev.F[i2];
+          for (j = 0; j < 5; j++) rr -= J[i2][j] * dzr[j];
+          for (j = 0; j < 5; j++) J[i2][j] += rr * dzr[j] / dd;
+        }
+        x = xn;
+        ev = en;
+        if (ev.worst < best.ev.worst) best = { x: x.slice(), ev };
+      }
+      return { x: best.x, worst: best.ev.worst, F: best.ev.F, iterations: it - 1, converged: best.ev.worst <= tol };
+    }
+    var refined = [];
+    for (var q = 0; q < N; q++) {
+      refined.push(refine(q, guesses[q]));
+      work++;
+      yield 0.98 * work / totalWork;
+    }
+    var K = 2 / 3 * aR * ar.dth.reduce(function(s, d) {
+      return s + Math.abs(d);
+    }, 0), trade = [];
+    if (cfg.trade) for (var m = 0; m < cfg.trade.length; m++) {
+      var D2 = cfg.trade[m], gl = guessAll(D2 * 86400), ok = gl.every(function(g2) {
+        return g2;
+      }), tot = null;
+      if (cfg.maxDays !== null && Math.abs(D2 - cfg.maxDays) < 1e-9) {
+        tot = 0;
+        for (q = 0; q < N; q++) tot += dvSum(refined[q].x);
+        work += N;
+      } else if (ok) {
+        tot = 0;
+        for (q = 0; q < N; q++) {
+          var rf = refine(q, gl[q]);
+          tot += dvSum(rf.x);
+          work++;
+          yield 0.98 * work / totalWork;
+        }
+      } else work += N;
+      trade.push({ days: D2, analytic: K / (D2 * 86400 - t1 - 3 * T2 / 4), refined: tot });
+    }
+    var isp = cfg.isp, sats = idx.map(function(i, q2) {
+      var s = c.sats[i], rf2 = refined[q2], x = rf2.x, b = burnsOf(x), dv = dvSum(x);
+      c.burns[i] = b;
+      if (!rf2.converged) warnings.push('"' + s.name + '": refinement stopped with a slot error of ' + (rf2.worst < Infinity ? rf2.worst.toFixed(0) + " m" : "n/a") + ", above the " + tol + " m tolerance.");
+      if (cfg.dvCap !== null && dv > cfg.dvCap * 1.0001) warnings.push('"' + s.name + '": the refined plan needs ' + dv.toFixed(3) + " m/s, above dv_cap_m_s = " + cfg.dvCap + ".");
+      return {
+        name: s.name,
+        slot: ar.slotOf[q2] + 1,
+        slotDeg: ((ar.phi + offs[ar.slotOf[q2]]) * R2D % 360 + 360) % 360,
+        phaseChangeDeg: ar.dth[q2] * R2D,
+        da: 2 * x[1] / nBar,
+        burns: b.map(function(bb, k4) {
+          return { kind: ["entry", "exit", "trim"][k4], t: bb.t, dvLvlh: bb.dv.slice(), dv: Math.hypot(bb.dv[0], bb.dv[1], bb.dv[2]) };
+        }),
+        dvTotal: dv,
+        propellant: isp ? propellantMass(s.mass, dv, isp) : null,
+        timeToSlot: dv > 0 ? b[b.length - 1].t : 0,
+        tEval: lastBurn(x),
+        plannedError: rf2.worst,
+        slotError: null,
+        driftPerDay: null,
+        converged: rf2.converged,
+        iterations: rf2.iterations,
+        ang: ar.phi + offs[ar.slotOf[q2]]
+      };
+    });
+    var plan = {
+      ringDeg: ar.phi * R2D,
+      reference: { a: aR, e: eR, i: si / N * R2D, meanMotion: nBar, nodeRate: dOmega, period: T2 },
+      sats,
+      trade,
+      K,
+      t1,
+      tradeT0: t1 + 3 * T2 / 4,
+      tol,
+      isp,
+      warnings,
+      totals: function() {
+        return {
+          dv: sats.reduce(function(s, r) {
+            return s + r.dvTotal;
+          }, 0),
+          propellant: isp ? sats.reduce(function(s, r) {
+            return s + r.propellant;
+          }, 0) : null,
+          campaign: Math.max.apply(null, sats.map(function(r) {
+            return r.timeToSlot;
+          })),
+          worst: Math.max.apply(null, sats.map(function(r) {
+            return r.slotError !== null ? r.slotError : r.plannedError;
+          }))
+        };
+      },
+      // slot errors from the run's own rows (SIM_122): worst over the orbit after the last burn, and the drift over the two orbits after it
+      finish: function(tracks) {
+        sats.forEach(function(r, q2) {
+          var tr = tracks[idx[q2]], t0 = r.tEval, ts = [], ys = [], worst = 0, p = [0, 0, 0];
+          for (var j = 0; j < tr.t.length; j++) {
+            var t = tr.t[j];
+            if (t <= t0 + 1e-6 || t > t0 + 2 * T2 + 1e-6) continue;
+            p[0] = tr.y[6 * j];
+            p[1] = tr.y[6 * j + 1];
+            p[2] = tr.y[6 * j + 2];
+            var d = slotErr(r.ang, t, p);
+            ts.push(t);
+            ys.push(d);
+            if (t <= t0 + T2 + 1e-6) worst = Math.max(worst, Math.abs(d));
+          }
+          r.slotError = ts.length ? worst : null;
+          var f = ts.length >= 8 ? fitPhase(ts, ys, t0, T2, nBar) : null;
+          r.driftPerDay = f ? f[1] * 86400 / T2 : null;
+          if (r.slotError !== null && r.slotError > tol) warnings.push('"' + r.name + '": slot error in the run is ' + r.slotError.toFixed(0) + " m, above the " + tol + " m tolerance.");
+        });
+      }
+    };
+    return plan;
+  }
+  function freezePhasing(raw, plan) {
+    var out = JSON.parse(JSON.stringify(raw)), m = Array.isArray(out.maneuvers) ? out.maneuvers : [];
+    plan.sats.forEach(function(r) {
+      r.burns.forEach(function(b) {
+        m.push({ sat: r.name, t_s: b.t, dv_m_s: b.dvLvlh.slice(), frame: "lvlh" });
+      });
+    });
+    delete out.phasing;
+    if (m.length) out.maneuvers = m;
+    return out;
+  }
+  function g(x, d) {
+    return x === null || x === void 0 || !isFinite(x) ? "n/a" : x.toFixed(d);
+  }
+  function phasingHeaderLines(plan) {
+    var t = plan.totals(), R = plan.reference, H = [];
+    H.push("# phasing: ring_deg=" + g(plan.ringDeg, 6) + "; reference_a_m=" + g(R.a, 3) + "; reference_e=" + g(R.e, 7) + "; reference_i_deg=" + g(R.i, 6) + "; period_s=" + g(R.period, 3) + "; node_rate_deg_per_day=" + g(R.nodeRate * R2D * 86400, 6) + "; slot_tolerance_m=" + plan.tol + "; isp_s=" + (plan.isp === null ? "n/a" : plan.isp) + "; total_dv_m_s=" + g(t.dv, 6) + "; total_propellant_kg=" + g(t.propellant, 6) + "; campaign_s=" + g(t.campaign, 3) + "; worst_slot_error_m=" + g(t.worst, 3) + "; trade_k_m=" + g(plan.K, 3) + "; trade_t0_s=" + g(plan.tradeT0, 3));
+    plan.sats.forEach(function(r) {
+      H.push("# phasing_report: sat=" + r.name + "; slot=" + r.slot + "; slot_deg=" + g(r.slotDeg, 6) + "; phase_change_deg=" + g(r.phaseChangeDeg, 6) + "; delta_a_m=" + g(r.da, 3) + "; burn_kind=" + r.burns.map(function(b) {
+        return b.kind;
+      }).join(" ") + "; burn_t_s=" + r.burns.map(function(b) {
+        return String(b.t);
+      }).join(" ") + "; burn_dv_lvlh_m_s=" + r.burns.map(function(b) {
+        return b.dvLvlh.map(String).join("/");
+      }).join(" ") + "; dv_total_m_s=" + g(r.dvTotal, 6) + "; propellant_kg=" + g(r.propellant, 6) + "; time_to_slot_s=" + g(r.timeToSlot, 3) + "; slot_error_m=" + g(r.slotError, 3) + "; drift_m_per_day=" + g(r.driftPerDay, 3) + "; converged=" + (r.converged ? "yes" : "no") + "; iterations=" + r.iterations);
+    });
+    plan.trade.forEach(function(p) {
+      H.push("# phasing_trade: days=" + p.days + "; analytic_dv_m_s=" + g(p.analytic, 6) + "; refined_dv_m_s=" + g(p.refined, 6));
+    });
+    plan.warnings.forEach(function(w) {
+      H.push("# phasing_warning: " + w.replace(/[\r\n]+/g, " "));
+    });
+    return H;
+  }
+  function kv(str) {
+    var o = {};
+    str.split("; ").forEach(function(p) {
+      var j = p.indexOf("=");
+      if (j > 0) o[p.slice(0, j)] = p.slice(j + 1);
+    });
+    return o;
+  }
+  function nv(x) {
+    return x === void 0 || x === "n/a" ? null : +x;
+  }
+  function readPhasing(meta) {
+    if (!meta.phasing) return null;
+    var f = kv(meta.phasing);
+    var sats = meta.phasingReports.map(function(line) {
+      var r = kv(line), kinds = r.burn_kind ? r.burn_kind.split(" ") : [], ts = r.burn_t_s ? r.burn_t_s.split(" ").map(Number) : [], dvs = r.burn_dv_lvlh_m_s ? r.burn_dv_lvlh_m_s.split(" ") : [];
+      var burns = ts.map(function(t, k) {
+        var v = dvs[k].split("/").map(Number);
+        return { kind: kinds[k], t, dvLvlh: v, dv: Math.hypot(v[0], v[1], v[2]) };
+      });
+      return {
+        name: r.sat,
+        slot: +r.slot,
+        slotDeg: +r.slot_deg,
+        phaseChangeDeg: +r.phase_change_deg,
+        da: +r.delta_a_m,
+        burns,
+        dvTotal: +r.dv_total_m_s,
+        propellant: nv(r.propellant_kg),
+        timeToSlot: +r.time_to_slot_s,
+        slotError: nv(r.slot_error_m),
+        driftPerDay: nv(r.drift_m_per_day),
+        converged: r.converged === "yes",
+        iterations: +r.iterations
+      };
+    });
+    return {
+      ringDeg: +f.ring_deg,
+      reference: { a: +f.reference_a_m, e: +f.reference_e, i: +f.reference_i_deg, period: +f.period_s, nodeRateDegPerDay: +f.node_rate_deg_per_day },
+      tol: +f.slot_tolerance_m,
+      isp: nv(f.isp_s),
+      totals: { dv: +f.total_dv_m_s, propellant: nv(f.total_propellant_kg), campaign: +f.campaign_s, worst: nv(f.worst_slot_error_m) },
+      K: +f.trade_k_m,
+      tradeT0: +f.trade_t0_s,
+      sats,
+      trade: meta.phasingTrade.map(function(line) {
+        var r = kv(line);
+        return { days: +r.days, analytic: +r.analytic_dv_m_s, refined: nv(r.refined_dv_m_s) };
+      }),
+      warnings: meta.phasingWarnings.slice()
+    };
+  }
+
   // src/data/dop853-coefficients.js
   var N_STAGES = 12;
   var N_STAGES_EXTENDED = 16;
@@ -3946,19 +4631,19 @@ a.doclink { font-size: 0.92em; }
       return (a + b) / 2;
     }
     function peak(a, b, j5) {
-      var g = 0.6180339887498949, c = b - g * (b - a), d = a + g * (b - a), fc = elAt(c, j5), fd = elAt(d, j5);
+      var g2 = 0.6180339887498949, c = b - g2 * (b - a), d = a + g2 * (b - a), fc = elAt(c, j5), fd = elAt(d, j5);
       for (var i = 0; i < 40; i++) {
         if (fc < fd) {
           a = c;
           c = d;
           fc = fd;
-          d = a + g * (b - a);
+          d = a + g2 * (b - a);
           fd = elAt(d, j5);
         } else {
           b = d;
           d = c;
           fd = fc;
-          c = b - g * (b - a);
+          c = b - g2 * (b - a);
           fc = elAt(c, j5);
         }
       }
@@ -4038,7 +4723,7 @@ a.doclink { font-size: 0.92em; }
     return out;
   }
   function passStats(passes, t0, t1) {
-    var win = t1 - t0, days = win / 86400, counted = 0, contact = 0, complete = 0, completeDur = 0, gaps = 0, gapSum = 0, gapMax = 0, best = null, i;
+    var win = t1 - t0, days2 = win / 86400, counted = 0, contact = 0, complete = 0, completeDur = 0, gaps = 0, gapSum = 0, gapMax = 0, best = null, i;
     for (i = 0; i < passes.length; i++) {
       var p = passes[i], d = p.los - p.aos;
       if (!p.openStart) counted++;
@@ -4049,17 +4734,17 @@ a.doclink { font-size: 0.92em; }
       }
       if (best === null || p.maxEl > best) best = p.maxEl;
       if (i > 0) {
-        var g = p.aos - passes[i - 1].los;
+        var g2 = p.aos - passes[i - 1].los;
         gaps++;
-        gapSum += g;
-        if (g > gapMax) gapMax = g;
+        gapSum += g2;
+        if (g2 > gapMax) gapMax = g2;
       }
     }
     return {
       passes: counted,
-      perDay: days > 0 ? counted / days : null,
+      perDay: days2 > 0 ? counted / days2 : null,
       contactS: contact,
-      contactPerDayS: days > 0 ? contact / days : null,
+      contactPerDayS: days2 > 0 ? contact / days2 : null,
       meanPassS: complete ? completeDur / complete : null,
       meanGapS: gaps ? gapSum / gaps : null,
       maxGapS: gaps ? gapMax : null,
@@ -4084,12 +4769,12 @@ a.doclink { font-size: 0.92em; }
 
   // src/core/sun.js
   function sunDirection(tt) {
-    var n = tt / 86400, g = (357.528 + 0.9856003 * n) * D2R, lam = (280.46 + 0.9856474 * n + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g) - 1.3972 * n / 36525) * D2R, e = 23.4393 * D2R;
+    var n = tt / 86400, g2 = (357.528 + 0.9856003 * n) * D2R, lam = (280.46 + 0.9856474 * n + 1.915 * Math.sin(g2) + 0.02 * Math.sin(2 * g2) - 1.3972 * n / 36525) * D2R, e = 23.4393 * D2R;
     return [Math.cos(lam), Math.cos(e) * Math.sin(lam), Math.sin(e) * Math.sin(lam)];
   }
   function sunDistanceAu(tt) {
-    var g = (357.528 + 0.9856003 * tt / 86400) * D2R;
-    return 1.00014 - 0.01671 * Math.cos(g) - 14e-5 * Math.cos(2 * g);
+    var g2 = (357.528 + 0.9856003 * tt / 86400) * D2R;
+    return 1.00014 - 0.01671 * Math.cos(g2) - 14e-5 * Math.cos(2 * g2);
   }
   function inShadow(x, y, z, sd, R) {
     var d = x * sd[0] + y * sd[1] + z * sd[2];
@@ -4107,7 +4792,7 @@ a.doclink { font-size: 0.92em; }
       interpState(s, t, st2);
       return inShadow(st2[0], st2[1], st2[2], sunDirection(tt0 + t), R);
     }
-    function cross(a, b, into) {
+    function cross2(a, b, into) {
       for (var i = 0; i < 40; i++) {
         var m2 = (a + b) / 2;
         if (sh(m2) === into) b = m2;
@@ -4122,7 +4807,7 @@ a.doclink { font-size: 0.92em; }
       for (j = 1; j <= m; j++) {
         var tb = s.t[k - 1] + (s.t[k] - s.t[k - 1]) * j / m, now = sh(tb);
         if (now !== prev) {
-          var tc = cross(ta, tb, now);
+          var tc = cross2(ta, tb, now);
           if (now) cur = { t0: tc };
           else if (cur) {
             cur.t1 = tc;
@@ -4164,11 +4849,12 @@ a.doclink { font-size: 0.92em; }
   function fmtT(t) {
     return String(Math.round(t * 1e6) / 1e6);
   }
-  function* simulate(rawConfig) {
-    var c = normalizeConfig(rawConfig), P = makeParent(c.parent), N = c.sats.length, h = c.dt, tt0 = c.epoch.tt, eps = 1e-9 * h, isE = P.shape === "earth_default", drag = c.drag, srp = c.srp, tb3 = c.thirdBody && isE, P_SRP = 456e-8;
+  function* simulate(rawConfig, opts) {
+    var lean = !!(opts && opts.cfg), c = lean ? opts.cfg : normalizeConfig(rawConfig), P = makeParent(c.parent), N = c.sats.length, h = c.dt, tt0 = c.epoch.tt, eps = 1e-9 * h, isE = P.shape === "earth_default", drag = c.drag, srp = c.srp, tb3 = c.thirdBody && isE, P_SRP = 456e-8;
     var F = function(n2) {
       return new Float64Array(n2);
     };
+    var ph = !lean && c.phasing ? yield* __yieldStar(planPhasing(c, simulate)) : null;
     var y = F(6 * N), yn = F(6 * N), f0 = F(6 * N), f1 = F(6 * N), k2 = F(6), k3 = F(6), k4 = F(6), tmp = F(6), pw0 = F(N), pw1 = F(N), W = F(N), EB = F(N), JB = F(N), dvT = F(N);
     var bc = c.sats.map(function(s2) {
       return drag ? 0.5 * s2.cd * s2.area / s2.mass : 0;
@@ -4303,13 +4989,13 @@ a.doclink { font-size: 0.92em; }
     function densityAt(t, x, yy, z, hgt) {
       if (!msis) return atmosphereDensity(hgt);
       var utc2 = utcNominal(tt0 + t), m = c2iAt(t), bx = m[0] * x + m[1] * yy + m[2] * z, by = m[3] * x + m[4] * yy + m[5] * z, bz = m[6] * x + m[7] * yy + m[8] * z;
-      var g2 = geodetic(bx, by, bz, EARTH.a, EARTH.f), tu = (utc2 + (P.dut1 || 0)) / 86400, era = TWO_PI * ((tu % 1 + 1) % 1 + 0.779057273264 + 0.00273781191135448 * tu);
-      var lon = ((g2.lon - era) * R2D % 360 + 540) % 360 - 180, key = swLock !== null ? swLock : Math.floor((utc2 + 43200) / 10800);
+      var g3 = geodetic(bx, by, bz, EARTH.a, EARTH.f), tu = (utc2 + (P.dut1 || 0)) / 86400, era = TWO_PI * ((tu % 1 + 1) % 1 + 0.779057273264 + 0.00273781191135448 * tu);
+      var lon = ((g3.lon - era) * R2D % 360 + 540) % 360 - 180, key = swLock !== null ? swLock : Math.floor((utc2 + 43200) / 10800);
       if (key !== swKey) {
         swKey = key;
         swNow = spaceWeather(key * 10800 - 43200 + 1e-3, c.spaceWeather);
       }
-      return msisAt(utc2, g2.lat * R2D, lon, g2.h / 1e3, swNow);
+      return msisAt(utc2, g3.lat * R2D, lon, g3.h / 1e3, swNow);
     }
     var POLE_DT = 60, poleTab = null, BODY_DT = 60, bodyTab = null, bodyOut = F(6);
     function bodiesAt(t) {
@@ -4454,8 +5140,8 @@ a.doclink { font-size: 0.92em; }
           }
           if (ti2 < Infinity) {
             tImp[i2] = ti2;
-            var is2 = impS[i2], rb3 = mvec(P.matrixAt(tt0 + ti2, ti2), [is2[0], is2[1], is2[2]]), g2 = geodetic(rb3[0], rb3[1], rb3[2], P.radius, P.flattening);
-            impacts.push({ name: sat.name, kind: drag ? "reentry" : "impact", t: ti2, epoch: formatUtc(tt0 + ti2), bodyFixed: rb3, latDeg: g2.lat * R2D, lonDeg: g2.lon * R2D, speed: Math.hypot(is2[3], is2[4], is2[5]) });
+            var is2 = impS[i2], rb3 = mvec(P.matrixAt(tt0 + ti2, ti2), [is2[0], is2[1], is2[2]]), g3 = geodetic(rb3[0], rb3[1], rb3[2], P.radius, P.flattening);
+            impacts.push({ name: sat.name, kind: drag ? "reentry" : "impact", t: ti2, epoch: formatUtc(tt0 + ti2), bodyFixed: rb3, latDeg: g3.lat * R2D, lonDeg: g3.lon * R2D, speed: Math.hypot(is2[3], is2[4], is2[5]) });
             alive[i2] = false;
             break;
           }
@@ -4477,9 +5163,9 @@ a.doclink { font-size: 0.92em; }
         var any = false;
         for (i2 = 0; i2 < N; i2++) if (kk < nValid[i2]) any = true;
         if (!any) break;
-        var tq2 = kk * c.outStep, epoch2 = formatUtc(tt0 + tq2), rot2 = rotDeg(tq2), ts2 = fmtT(tq2), Mk2 = isE ? earthRotation(tt0 + tq2, P.dut1).M : null, sdk2 = isE ? sunDirection(tt0 + tq2) : null;
+        var tq2 = kk * c.outStep, epoch2 = lean ? "" : formatUtc(tt0 + tq2), rot2 = lean ? "" : rotDeg(tq2), ts2 = fmtT(tq2), Mk2 = isE && !lean ? earthRotation(tt0 + tq2, P.dut1).M : null, sdk2 = isE && !lean ? sunDirection(tt0 + tq2) : null;
         for (i2 = 0; i2 < N; i2++) if (kk < nValid[i2]) {
-          lines.push(row2(i2, epoch2, ts2, outS[i2], 6 * kk, rot2, sdk2));
+          if (!lean) lines.push(row2(i2, epoch2, ts2, outS[i2], 6 * kk, rot2, sdk2));
           if (Mk2) addLt(i2, tq2, Mk2, outS[i2], 6 * kk);
           if (trk) trkPush(i2, tq2, outS[i2], 6 * kk);
         }
@@ -4487,7 +5173,7 @@ a.doclink { font-size: 0.92em; }
       return stats;
     }
     var pA = P.poleAt(tt0), pm, p1, i, o, k;
-    var trk = c.stations.length ? c.sats.map(function() {
+    var trk = c.stations.length || lean || ph ? c.sats.map(function() {
       return { t: [], y: [] };
     }) : null;
     function trkPush(i2, t, a, off) {
@@ -4504,7 +5190,7 @@ a.doclink { font-size: 0.92em; }
       var e0 = energy(y, 6 * i, pA);
       E0[i] = e0[0];
       J0[i] = e0[1];
-      lines.push(row2(i, ep0, "0", y, 6 * i, rot0, sd0));
+      if (!lean) lines.push(row2(i, ep0, "0", y, 6 * i, rot0, sd0));
       if (trk) trkPush(i, 0, y, 6 * i);
       LT.push({ t: [], h: [] });
       if (isE) addLt(i, 0, M02, y, 6 * i);
@@ -4572,7 +5258,7 @@ a.doclink { font-size: 0.92em; }
         }
       }
       while (kOut < c.nOut && kOut * c.outStep <= tb + eps) {
-        var tk = kOut * c.outStep, s = Math.min(1, Math.max(0, (tk - ta) / h)), epoch = formatUtc(tt0 + tk), rot = rotDeg(tk), ts = fmtT(tk), Mk = isE ? earthRotation(tt0 + tk, P.dut1).M : null, sdk = isE ? sunDirection(tt0 + tk) : null;
+        var tk = kOut * c.outStep, s = Math.min(1, Math.max(0, (tk - ta) / h)), epoch = lean ? "" : formatUtc(tt0 + tk), rot = lean ? "" : rotDeg(tk), ts = fmtT(tk), Mk = isE && !lean ? earthRotation(tt0 + tk, P.dut1).M : null, sdk = isE && !lean ? sunDirection(tt0 + tk) : null;
         for (i = 0; i < N; i++) {
           if (!alive[i] || tk > tImp[i]) continue;
           var src = yn, so = 6 * i;
@@ -4588,7 +5274,7 @@ a.doclink { font-size: 0.92em; }
             src = tmp;
             so = 0;
           }
-          lines.push(row2(i, epoch, ts, src, so, rot, sdk));
+          if (!lean) lines.push(row2(i, epoch, ts, src, so, rot, sdk));
           if (Mk) addLt(i, tk, Mk, src, so);
           if (trk) trkPush(i, tk, src, so);
         }
@@ -4598,8 +5284,8 @@ a.doclink { font-size: 0.92em; }
         if (!alive[i]) continue;
         o = 6 * i;
         if (tImp[i] < Infinity) {
-          var is = impS[i], rb = mvec(P.matrixAt(tt0 + tImp[i], tImp[i]), [is[0], is[1], is[2]]), g = geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening);
-          impacts.push({ name: c.sats[i].name, kind: drag ? "reentry" : "impact", t: tImp[i], epoch: formatUtc(tt0 + tImp[i]), bodyFixed: rb, latDeg: g.lat * R2D, lonDeg: g.lon * R2D, speed: Math.hypot(is[3], is[4], is[5]) });
+          var is = impS[i], rb = mvec(P.matrixAt(tt0 + tImp[i], tImp[i]), [is[0], is[1], is[2]]), g2 = geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening);
+          impacts.push({ name: c.sats[i].name, kind: drag ? "reentry" : "impact", t: tImp[i], epoch: formatUtc(tt0 + tImp[i]), bodyFixed: rb, latDeg: g2.lat * R2D, lonDeg: g2.lon * R2D, speed: Math.hypot(is[3], is[4], is[5]) });
           alive[i] = false;
           nAlive--;
           continue;
@@ -4621,9 +5307,12 @@ a.doclink { font-size: 0.92em; }
       sdA = sdB;
       if (n % 400 === 399) yield (n + 1) / c.nSteps;
     }
-    var gs = trk ? allPasses(trk.map(function(T2) {
+    var tracks = trk ? trk.map(function(T2) {
       return { t: Float64Array.from(T2.t), y: Float64Array.from(T2.y) };
-    }), tt0, P.dut1, c.stations) : null;
+    }) : null;
+    if (lean) return { tracks, impacts };
+    if (ph) ph.finish(tracks);
+    var gs = c.stations.length ? allPasses(tracks, tt0, P.dut1, c.stations) : null;
     function gv(x, d) {
       return x === null || x === void 0 ? "n/a" : x.toFixed(d);
     }
@@ -4695,22 +5384,25 @@ a.doclink { font-size: 0.92em; }
         return v.toFixed(3);
       }).join(" ") + "; lat_deg=" + r.impact.latDeg.toFixed(5) + "; lon_deg=" + r.impact.lonDeg.toFixed(5));
     });
+    if (ph) phasingHeaderLines(ph).forEach(function(l) {
+      H.push(l);
+    });
     H.push(COLUMNS.map(function(col) {
       return col[0];
     }).join(","));
-    return { csv: H.join("\n") + "\n" + lines.join("\n") + "\n", report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: "dop853", rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: "rk4" }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs };
+    return { csv: H.join("\n") + "\n" + lines.join("\n") + "\n", report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: "dop853", rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: "rk4" }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs, phasing: ph };
   }
   function run(rawConfig) {
-    var g = simulate(rawConfig), r;
+    var g2 = simulate(rawConfig), r;
     do {
-      r = g.next();
+      r = g2.next();
     } while (!r.done);
     return r.value;
   }
 
   // src/core/plan-csv.js
   function parsePlanCsv(text) {
-    var lines = text.split(/\r?\n/), meta = { dataFiles: [], reports: [], impacts: [], gsReports: [] }, i = 0;
+    var lines = text.split(/\r?\n/), meta = { dataFiles: [], reports: [], impacts: [], gsReports: [], phasingReports: [], phasingTrade: [], phasingWarnings: [] }, i = 0;
     for (; i < lines.length && lines[i].charAt(0) === "#"; i++) {
       var m = /^#\s*([a-z_0-9]+):\s*(.*)$/.exec(lines[i]);
       if (!m) continue;
@@ -4719,6 +5411,9 @@ a.doclink { font-size: 0.92em; }
       else if (m[1] === "report") meta.reports.push(m[2]);
       else if (m[1] === "impact") meta.impacts.push(m[2]);
       else if (m[1] === "gs_report") meta.gsReports.push(m[2]);
+      else if (m[1] === "phasing_report") meta.phasingReports.push(m[2]);
+      else if (m[1] === "phasing_trade") meta.phasingTrade.push(m[2]);
+      else if (m[1] === "phasing_warning") meta.phasingWarnings.push(m[2]);
       else if (m[1] !== "column") meta[m[1]] = m[2];
     }
     if (!meta.config || (lines[i] || "").indexOf(COLUMNS.slice(0, 10).map(function(c) {
@@ -4756,6 +5451,7 @@ a.doclink { font-size: 0.92em; }
     });
     return {
       meta,
+      phasing: readPhasing(meta),
       stations: cfg.stations,
       dut1: cfg.parent.dut1 || 0,
       tt0: cfg.epoch.tt,
@@ -4824,6 +5520,8 @@ a.doclink { font-size: 0.92em; }
     msisDensity,
     getCr,
     parseCr,
+    freezePhasing,
+    propellantMass,
     ltanFromMatrix,
     ltanHours,
     unwrapHours,
@@ -4892,6 +5590,20 @@ a.doclink { font-size: 0.92em; }
         satellites: { count: 2, mass_kg: 150, names: ["SSO 550", "Inclined 53"], orbits: [kep(RE + 55e4, 1e-3, 97.6, 40, 0, 0), kep(RE + 55e4, 1e-3, 53, 10, 0, 0)] }
       };
     }],
+    ["Earth: phasing a launch batch into six slots", function() {
+      var orbits = [0, 1, 2, 3, 4, 5].map(function(k) {
+        return kep(RE + 55e4, 5e-4, 53, 10, 0, 0.05 * k);
+      });
+      return {
+        parent: { shape: "earth_default" },
+        start_epoch: "2026-11-10T06:30:00.000 UTC",
+        duration: "P6D",
+        integrator: { type: "dop853", rtol: 1e-10, atol: 1e-6 },
+        output_step_s: 60,
+        satellites: { count: 6, mass_kg: 150, area_m2: 1, name_prefix: "BATCH", orbits },
+        phasing: { satellites: "all", slots: { type: "even", first_deg: "optimize" }, assignment: "min_total_dv", strategy: "either", max_days: 5, slot_tolerance_m: 1e3, propulsion: { isp_s: 220 }, trade: { max_days: [2, 3, 5] } }
+      };
+    }],
     ["Earth: Walker constellation, 12 satellites in 3 planes", function() {
       return {
         parent: { shape: "earth_default" },
@@ -4958,6 +5670,130 @@ a.doclink { font-size: 0.92em; }
     };
   }
 
+  // src/app/phasing.js
+  var current = null;
+  function days(t) {
+    return (t / 86400).toFixed(3) + " d";
+  }
+  function fmtDv(v) {
+    return (v >= 0 ? "+" : "") + v.toFixed(Math.abs(v) < 0.1 ? 4 : 3);
+  }
+  function burnText(b) {
+    if (!b) return "";
+    var r = b.dvLvlh[0], a = b.dvLvlh[1];
+    return fmtDv(a) + (Math.abs(r) >= 5e-5 ? " (radial " + fmtDv(r) + ")" : "") + " m/s at " + days(b.t);
+  }
+  function burnOf(r, kind) {
+    return r.burns.filter(function(b) {
+      return b.kind === kind;
+    })[0] || null;
+  }
+  function budgetCsv(ph) {
+    var L = ["sat_name,slot,slot_deg,phase_change_deg,delta_a_m,entry_t_s,entry_dv_m_s,exit_t_s,exit_dv_along_m_s,exit_dv_radial_m_s,trim_t_s,trim_dv_m_s,dv_total_m_s,propellant_kg,time_to_slot_s,slot_error_m,drift_m_per_day,converged"];
+    var n = function(x, d) {
+      return x === null || x === void 0 ? "" : x.toFixed(d);
+    };
+    ph.sats.forEach(function(r) {
+      var e = burnOf(r, "entry"), x = burnOf(r, "exit"), t = burnOf(r, "trim");
+      L.push([
+        r.name,
+        r.slot,
+        n(r.slotDeg, 6),
+        n(r.phaseChangeDeg, 6),
+        n(r.da, 3),
+        e ? e.t : "",
+        e ? e.dvLvlh[1] : "",
+        x ? x.t : "",
+        x ? x.dvLvlh[1] : "",
+        x ? x.dvLvlh[0] : "",
+        t ? t.t : "",
+        t ? t.dvLvlh[1] : "",
+        n(r.dvTotal, 6),
+        n(r.propellant, 6),
+        n(r.timeToSlot, 3),
+        n(r.slotError, 3),
+        n(r.driftPerDay, 3),
+        r.converged ? "yes" : "no"
+      ].join(","));
+    });
+    var T2 = ph.totals;
+    L.push(["TOTAL", "", "", "", "", "", "", "", "", "", "", "", n(T2.dv, 6), n(T2.propellant, 6), n(T2.campaign, 3), n(T2.worst, 3), "", ""].join(","));
+    return L.join("\n") + "\n";
+  }
+  function renderBudget(plan) {
+    var box = $("phBox"), ph = plan && plan.phasing;
+    current = plan;
+    if (!ph) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    var head2 = $("phTable").tHead.rows[0], tb = $("phTable").tBodies[0], tf = $("phTable").tFoot, prop = ph.isp !== null;
+    var cols = ["Satellite", "Slot", "Phase change", "\u0394a", "Entry burn", "Exit burn", "Trim burn", "Total \u0394v"].concat(prop ? ["Propellant"] : []).concat(["In slot", "Slot error"]);
+    head2.textContent = "";
+    cols.forEach(function(c) {
+      head2.appendChild(el("th", c));
+    });
+    tb.textContent = "";
+    tf.textContent = "";
+    ph.sats.forEach(function(r) {
+      var tr = el("tr"), cell = function(t, cls) {
+        tr.appendChild(el("td", t, cls || "num"));
+      };
+      tr.appendChild(el("td", r.name));
+      cell(r.slot + " (" + r.slotDeg.toFixed(1) + "\xB0)");
+      cell((r.phaseChangeDeg >= 0 ? "+" : "") + r.phaseChangeDeg.toFixed(2) + "\xB0");
+      cell((r.da >= 0 ? "+" : "") + (r.da / 1e3).toFixed(2) + " km");
+      ["entry", "exit", "trim"].forEach(function(k) {
+        cell(burnText(burnOf(r, k)));
+      });
+      cell(r.dvTotal.toFixed(3) + " m/s");
+      if (prop) cell(r.propellant.toFixed(3) + " kg");
+      cell(r.burns.length ? days(r.timeToSlot) : "at start");
+      cell(r.slotError === null ? "n/a" : r.slotError.toFixed(0) + " m", "num " + (r.slotError !== null && r.slotError <= ph.tol ? "ok" : "warn"));
+      tr.title = r.converged ? "Refined in " + r.iterations + " step" + (r.iterations === 1 ? "" : "s") + "; drift after the last burn " + (r.driftPerDay === null ? "n/a" : r.driftPerDay.toFixed(0) + " m/day") : "Refinement did not reach the tolerance";
+      tb.appendChild(tr);
+    });
+    var T2 = ph.totals, fr = el("tr"), fc = function(t, cls) {
+      fr.appendChild(el("td", t, cls || "num"));
+    };
+    fr.appendChild(el("td", "Batch total", "tot"));
+    fc("");
+    fc("");
+    fc("");
+    fc("");
+    fc("");
+    fc("");
+    fc(T2.dv.toFixed(3) + " m/s");
+    if (prop) fc(T2.propellant.toFixed(3) + " kg");
+    fc(days(T2.campaign));
+    fc(T2.worst === null ? "n/a" : T2.worst.toFixed(0) + " m", "num " + (T2.worst !== null && T2.worst <= ph.tol ? "ok" : "warn"));
+    tf.appendChild(fr);
+    $("phSummary").textContent = ph.sats.length + " satellites into " + ph.sats.length + " slots, ring at " + ph.ringDeg.toFixed(2) + "\xB0 from the batch's mean position; reference orbit " + ((ph.reference.a - (plan.parent.shape === "earth_default" ? S.EARTH.a : plan.parent.radius)) / 1e3).toFixed(1) + " km, " + ph.reference.i.toFixed(2) + "\xB0, period " + (ph.reference.period / 60).toFixed(2) + " min. Tolerance " + ph.tol + " m. Burns are in the LVLH frame; the Phasing tab has the trade chart.";
+    $("phNote").textContent = "";
+  }
+  function init2() {
+    $("phCsv").addEventListener("click", function() {
+      if (current && current.phasing) download("phasing-budget.csv", budgetCsv(current.phasing), "text/csv");
+    });
+    $("phFreeze").addEventListener("click", function() {
+      if (!current || !current.phasing) return;
+      var ed = null;
+      try {
+        ed = JSON.parse($("config").value);
+      } catch (e) {
+        ed = null;
+      }
+      var changed = !ed || JSON.stringify(ed) !== JSON.stringify(current.meta.config), frozen = S.freezePhasing(current.meta.config, current.phasing);
+      $("config").value = JSON.stringify(frozen, null, 2);
+      renderForm();
+      var n = current.phasing.sats.reduce(function(s, r) {
+        return s + r.burns.length;
+      }, 0);
+      $("phNote").textContent = "Frozen: " + n + " burns written to maneuvers and the phasing block removed. Run to fly them as ordinary burns." + (changed ? " The editor had changes since this run; Freeze used the config of the run." : "");
+    });
+  }
+
   // src/app/util.js
   function fmtLen(m) {
     var a = Math.abs(m);
@@ -4977,9 +5813,9 @@ a.doclink { font-size: 0.92em; }
   }
   function fields(str) {
     var o = {};
-    str.split("; ").forEach(function(kv) {
-      var j = kv.indexOf("=");
-      o[kv.slice(0, j)] = kv.slice(j + 1);
+    str.split("; ").forEach(function(kv2) {
+      var j = kv2.indexOf("=");
+      o[kv2.slice(0, j)] = kv2.slice(j + 1);
     });
     return o;
   }
@@ -5012,11 +5848,11 @@ a.doclink { font-size: 0.92em; }
     });
     plan.sats.forEach(function(s, i) {
       rows += s.t.length;
-      var f = recs[i], tr = el("tr"), name = el("td"), dot = el("span", "", "dot"), cell = function(txt, cls) {
+      var f = recs[i], tr = el("tr"), name = el("td"), dot2 = el("span", "", "dot"), cell = function(txt, cls) {
         tr.appendChild(el("td", txt, cls || "num"));
       };
-      dot.style.background = colour(i);
-      name.appendChild(dot);
+      dot2.style.background = colour(i);
+      name.appendChild(dot2);
       name.appendChild(document.createTextNode(s.name));
       tr.appendChild(name);
       cell(String(s.t.length));
@@ -5082,26 +5918,26 @@ a.doclink { font-size: 0.92em; }
     var W = 2048, H = 1024, c = document.createElement("canvas");
     c.width = W;
     c.height = H;
-    var g = c.getContext("2d"), i, j;
+    var g2 = c.getContext("2d"), i, j;
     if (shape === "earth_default") {
-      g.fillStyle = "#0f3a6e";
-      g.fillRect(0, 0, W, H);
-      g.fillStyle = "#5a9a5e";
+      g2.fillStyle = "#0f3a6e";
+      g2.fillRect(0, 0, W, H);
+      g2.fillStyle = "#5a9a5e";
       [-1, 0, 1].forEach(function(cp) {
-        g.beginPath();
+        g2.beginPath();
         LAND.forEach(function(r) {
           for (var q = 0; q < r.length; q += 2) {
             var x2 = (r[q] / 100 + 180) / 360 * W + cp * W, y2 = (90 - r[q + 1] / 100) / 180 * H;
-            if (q) g.lineTo(x2, y2);
-            else g.moveTo(x2, y2);
+            if (q) g2.lineTo(x2, y2);
+            else g2.moveTo(x2, y2);
           }
-          g.closePath();
+          g2.closePath();
         });
-        g.fill("evenodd");
+        g2.fill("evenodd");
       });
     } else {
-      g.fillStyle = "#77716a";
-      g.fillRect(0, 0, W, H);
+      g2.fillStyle = "#77716a";
+      g2.fillRect(0, 0, W, H);
       var seed = 11;
       var rnd = function() {
         seed = seed * 16807 % 2147483647;
@@ -5109,36 +5945,36 @@ a.doclink { font-size: 0.92em; }
       };
       for (i = 0; i < 420; i++) {
         var x = rnd() * W, y = rnd() * H, rr = 6 + rnd() * rnd() * 90, sh = rnd();
-        g.fillStyle = sh > 0.5 ? "rgba(40,36,32," + (0.1 + 0.2 * rnd()) + ")" : "rgba(190,182,170," + (0.06 + 0.12 * rnd()) + ")";
+        g2.fillStyle = sh > 0.5 ? "rgba(40,36,32," + (0.1 + 0.2 * rnd()) + ")" : "rgba(190,182,170," + (0.06 + 0.12 * rnd()) + ")";
         for (var w = -1; w <= 1; w++) {
-          g.beginPath();
-          g.ellipse(x + w * W, y, rr / Math.max(0.25, Math.sin(Math.PI * y / H)), rr, 0, 0, 2 * Math.PI);
-          g.fill();
+          g2.beginPath();
+          g2.ellipse(x + w * W, y, rr / Math.max(0.25, Math.sin(Math.PI * y / H)), rr, 0, 0, 2 * Math.PI);
+          g2.fill();
         }
       }
     }
     if (!grid) return c;
-    g.lineWidth = 1.5;
+    g2.lineWidth = 1.5;
     for (i = 0; i <= 12; i++) {
-      g.strokeStyle = "rgba(255,255,255,0.13)";
-      g.beginPath();
-      g.moveTo(i * W / 12, 0);
-      g.lineTo(i * W / 12, H);
-      g.stroke();
+      g2.strokeStyle = "rgba(255,255,255,0.13)";
+      g2.beginPath();
+      g2.moveTo(i * W / 12, 0);
+      g2.lineTo(i * W / 12, H);
+      g2.stroke();
     }
     for (j = 1; j < 6; j++) {
-      g.strokeStyle = j === 3 ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.13)";
-      g.beginPath();
-      g.moveTo(0, j * H / 6);
-      g.lineTo(W, j * H / 6);
-      g.stroke();
+      g2.strokeStyle = j === 3 ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.13)";
+      g2.beginPath();
+      g2.moveTo(0, j * H / 6);
+      g2.lineTo(W, j * H / 6);
+      g2.stroke();
     }
-    g.strokeStyle = "rgba(255,255,0,0.9)";
-    g.lineWidth = 3;
-    g.beginPath();
-    g.moveTo(W / 2, 0);
-    g.lineTo(W / 2, H);
-    g.stroke();
+    g2.strokeStyle = "rgba(255,255,0,0.9)";
+    g2.lineWidth = 3;
+    g2.beginPath();
+    g2.moveTo(W / 2, 0);
+    g2.lineTo(W / 2, H);
+    g2.stroke();
     return c;
   }
   function texture(shape) {
@@ -5147,7 +5983,7 @@ a.doclink { font-size: 0.92em; }
     return t;
   }
   var THEME = { stage: "#000000", dark: true, bad: "#ff0000" };
-  function init2() {
+  function init3() {
     canvas = $("gl");
     stage = $("stage");
     V.plan = null;
@@ -5199,16 +6035,16 @@ a.doclink { font-size: 0.92em; }
         a[3 * i + 1] = 2e5 * u;
         a[3 * i + 2] = 2e5 * q * Math.sin(ph);
       }
-      var g = new T.BufferGeometry();
-      g.setAttribute("position", new T.BufferAttribute(a, 3));
-      scene.add(new T.Points(g, new T.PointsMaterial({ color: 16777215, size: 1.3, sizeAttenuation: false })));
+      var g2 = new T.BufferGeometry();
+      g2.setAttribute("position", new T.BufferAttribute(a, 3));
+      scene.add(new T.Points(g2, new T.PointsMaterial({ color: 16777215, size: 1.3, sizeAttenuation: false })));
     })();
     axes = new T.Group();
     icrf.add(axes);
     [[1, 0, 0, 16739166], [0, 1, 0, 7327884], [0, 0, 1, 6990335]].forEach(function(a) {
-      var g = new T.BufferGeometry();
-      g.setAttribute("position", new T.Float32BufferAttribute([0, 0, 0, a[0], a[1], a[2]], 3));
-      axes.add(new T.Line(g, new T.LineBasicMaterial({ color: a[3], transparent: true, opacity: 0.7 })));
+      var g2 = new T.BufferGeometry();
+      g2.setAttribute("position", new T.Float32BufferAttribute([0, 0, 0, a[0], a[1], a[2]], 3));
+      axes.add(new T.Line(g2, new T.LineBasicMaterial({ color: a[3], transparent: true, opacity: 0.7 })));
     });
     body = new T.Group();
     icrf.add(body);
@@ -5255,7 +6091,7 @@ a.doclink { font-size: 0.92em; }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
-  function init3() {
+  function init4() {
     canvas.addEventListener("pointerdown", function(e) {
       canvas.setPointerCapture(e.pointerId);
       ptr[e.pointerId] = [e.clientX, e.clientY];
@@ -5390,7 +6226,7 @@ a.doclink { font-size: 0.92em; }
   }
   var v3;
   var m4;
-  function init4() {
+  function init5() {
     st = new Float64Array(6);
     api.setPlan = function(p) {
       V.plan = p;
@@ -5452,11 +6288,11 @@ a.doclink { font-size: 0.92em; }
           }
           put(s.t[k], x, y, z);
         }
-        var g = new T.BufferGeometry();
-        g.setAttribute("position", new T.Float32BufferAttribute(pts, 3));
-        g.setAttribute("aT", new T.Float32BufferAttribute(tv, 1));
-        g.setAttribute("aSh", new T.Float32BufferAttribute(shv, 1));
-        var path = new T.Line(g, new T.ShaderMaterial({
+        var g2 = new T.BufferGeometry();
+        g2.setAttribute("position", new T.Float32BufferAttribute(pts, 3));
+        g2.setAttribute("aT", new T.Float32BufferAttribute(tv, 1));
+        g2.setAttribute("aSh", new T.Float32BufferAttribute(shv, 1));
+        var path = new T.Line(g2, new T.ShaderMaterial({
           transparent: true,
           depthWrite: false,
           uniforms: { uColor: { value: col }, uNow: { value: 0 }, uTrail: { value: 86400 }, uGain: { value: 0.6 } },
@@ -5469,9 +6305,9 @@ a.doclink { font-size: 0.92em; }
         var lab2 = el("span", s.name);
         lab2.style.color = colour(i);
         labels.appendChild(lab2);
-        var btn2 = el("button"), dot = el("span", "", "dot");
-        dot.style.background = colour(i);
-        btn2.appendChild(dot);
+        var btn2 = el("button"), dot2 = el("span", "", "dot");
+        dot2.style.background = colour(i);
+        btn2.appendChild(dot2);
         btn2.appendChild(document.createTextNode(s.name));
         btn2.title = s.name;
         btn2.addEventListener("click", function() {
@@ -5659,11 +6495,11 @@ a.doclink { font-size: 0.92em; }
     var W = src.width, H = W, c = document.createElement("canvas");
     c.width = W;
     c.height = H;
-    var g = c.getContext("2d");
-    g.imageSmoothingEnabled = true;
+    var g2 = c.getContext("2d");
+    g2.imageSmoothingEnabled = true;
     for (var y = 0; y < H; y++) {
       var lat = latOf(-YMAX + (y + 0.5) / H * 2 * YMAX), sy = (0.5 - lat / Math.PI) * src.height;
-      g.drawImage(src, 0, Math.max(0, Math.min(src.height - 1, sy - 0.5)), W, 1, 0, y, W, 1);
+      g2.drawImage(src, 0, Math.max(0, Math.min(src.height - 1, sy - 0.5)), W, 1, 0, y, W, 1);
     }
     return c;
   }
@@ -5806,7 +6642,7 @@ a.doclink { font-size: 0.92em; }
     return lo;
   }
   function drawMap() {
-    var dpr = Math.min(window.devicePixelRatio || 1, 2), CW = stage.clientWidth, CH = stage.clientHeight, a = mapArea(), W = a.W, H = a.H, g = mctx, k, osm = false, earth = V.plan.parent.shape === "earth_default";
+    var dpr = Math.min(window.devicePixelRatio || 1, 2), CW = stage.clientWidth, CH = stage.clientHeight, a = mapArea(), W = a.W, H = a.H, g2 = mctx, k, osm = false, earth = V.plan.parent.shape === "earth_default";
     if (mapCv.width !== Math.round(CW * dpr) || mapCv.height !== Math.round(CH * dpr)) {
       mapCv.width = Math.round(CW * dpr);
       mapCv.height = Math.round(CH * dpr);
@@ -5820,105 +6656,105 @@ a.doclink { font-size: 0.92em; }
     clampMap();
     var s = mv.s, k0 = Math.floor((mv.cx - W / 2 / s + Math.PI) / TAU), k1 = Math.floor((mv.cx + W / 2 / s + Math.PI) / TAU);
     function world(kk) {
-      g.setTransform(dpr * s, 0, 0, dpr * s, dpr * ((TAU * kk - mv.cx) * s + W / 2), dpr * (H / 2 - mv.cy * s));
+      g2.setTransform(dpr * s, 0, 0, dpr * s, dpr * ((TAU * kk - mv.cx) * s + W / 2), dpr * (H / 2 - mv.cy * s));
     }
     function sy(Y) {
       return (Y - mv.cy) * s + H / 2;
     }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = THEME.stage;
-    g.fillRect(0, 0, CW, CH);
-    g.imageSmoothingEnabled = true;
+    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.fillStyle = THEME.stage;
+    g2.fillRect(0, 0, CW, CH);
+    g2.imageSmoothingEnabled = true;
     for (k = k0; k <= k1; k++) {
       world(k);
       if (earth) {
-        g.fillStyle = OCEAN;
-        g.fillRect(-Math.PI, -YMAX, TAU + 1 / s, 2 * YMAX);
-      } else g.drawImage(V.mapBase, -Math.PI, -YMAX, TAU, 2 * YMAX);
+        g2.fillStyle = OCEAN;
+        g2.fillRect(-Math.PI, -YMAX, TAU + 1 / s, 2 * YMAX);
+      } else g2.drawImage(V.mapBase, -Math.PI, -YMAX, TAU, 2 * YMAX);
     }
     if (earth) for (k = k0 - 1; k <= k1 + 1; k++) {
       world(k);
-      g.fillStyle = LANDCOL;
-      g.fill(landPath(), "evenodd");
+      g2.fillStyle = LANDCOL;
+      g2.fill(landPath(), "evenodd");
     }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
     var gs = [90, 60, 45, 30, 15, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01].filter(function(v) {
       return v * D2R2 * s >= 90;
     }).pop() || 30, dec2 = gs < 0.1 ? 2 : gs < 1 ? 1 : 0;
     var yTop = Math.max(0, sy(-YMAX)), yBot = Math.min(H, sy(YMAX)), lonA = (mv.cx - W / 2 / s) * R2D2, lonB = (mv.cx + W / 2 / s) * R2D2, lo, la, x, y;
     var latA = latOf(mv.cy + (H - mv.cy * 0 - H / 2) / s) * R2D2, latB = latOf(mv.cy - H / 2 / s) * R2D2;
-    g.lineWidth = 1;
-    g.font = MONO;
-    g.textBaseline = "middle";
-    g.shadowColor = osm ? "#fff" : "#000";
+    g2.lineWidth = 1;
+    g2.font = MONO;
+    g2.textBaseline = "middle";
+    g2.shadowColor = osm ? "#fff" : "#000";
     var line = osm ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.16)", txt = osm ? "#1b1b1b" : "#f0f0f0", edge = THEME.dark ? "#000" : "#fff";
     for (lo = Math.ceil(lonA / gs) * gs; lo <= lonB; lo += gs) {
       x = (lo * D2R2 - mv.cx) * s + W / 2;
       var ln = ((lo + 180) % 360 + 360) % 360 - 180, l0 = Math.abs(ln) < gs / 2;
-      g.strokeStyle = l0 ? osm ? "rgba(0,0,0,0.5)" : "rgba(255,255,255,0.6)" : line;
-      g.beginPath();
-      g.moveTo(x, yTop);
-      g.lineTo(x, yBot);
-      g.stroke();
-      g.fillStyle = txt;
-      g.textAlign = "center";
-      g.shadowBlur = 3;
-      g.fillText(l0 ? "0\xB0" : Math.abs(ln).toFixed(dec2) + "\xB0" + (Math.abs(Math.abs(ln) - 180) < 1e-9 ? "" : ln < 0 ? "W" : "E"), x, yBot - 10);
-      g.shadowBlur = 0;
+      g2.strokeStyle = l0 ? osm ? "rgba(0,0,0,0.5)" : "rgba(255,255,255,0.6)" : line;
+      g2.beginPath();
+      g2.moveTo(x, yTop);
+      g2.lineTo(x, yBot);
+      g2.stroke();
+      g2.fillStyle = txt;
+      g2.textAlign = "center";
+      g2.shadowBlur = 3;
+      g2.fillText(l0 ? "0\xB0" : Math.abs(ln).toFixed(dec2) + "\xB0" + (Math.abs(Math.abs(ln) - 180) < 1e-9 ? "" : ln < 0 ? "W" : "E"), x, yBot - 10);
+      g2.shadowBlur = 0;
     }
     for (la = Math.ceil(latA / gs) * gs; la <= latB; la += gs) {
       if (Math.abs(la) > 85) continue;
       y = sy(mercY(la * D2R2));
       var e0 = Math.abs(la) < gs / 2;
-      g.strokeStyle = e0 ? osm ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.45)" : line;
-      g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(W, y);
-      g.stroke();
+      g2.strokeStyle = e0 ? osm ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.45)" : line;
+      g2.beginPath();
+      g2.moveTo(0, y);
+      g2.lineTo(W, y);
+      g2.stroke();
       if (!e0) {
-        g.fillStyle = txt;
-        g.textAlign = "left";
-        g.shadowBlur = 3;
-        g.fillText(Math.abs(la).toFixed(dec2) + "\xB0" + (la < 0 ? "S" : "N"), 6, y - 8);
-        g.shadowBlur = 0;
+        g2.fillStyle = txt;
+        g2.textAlign = "left";
+        g2.shadowBlur = 3;
+        g2.fillText(Math.abs(la).toFixed(dec2) + "\xB0" + (la < 0 ? "S" : "N"), 6, y - 8);
+        g2.shadowBlur = 0;
       }
     }
     if (earth) {
       var sv2 = S.mvec(S.bodyMatrix(V.plan.poleRa, V.plan.poleDec, rotAt(V.simT)), S.sunDirection(V.plan.tt0 + V.simT)), sLat = Math.asin(Math.max(-1, Math.min(1, sv2[2]))), sLon = Math.atan2(sv2[1], sv2[0]);
       var tl = Math.tan(Math.abs(sLat) < 1e-5 ? sLat < 0 ? -1e-5 : 1e-5 : sLat), edgeY = sLat > 0 ? yBot : yTop, xp;
-      g.beginPath();
-      g.moveTo(0, edgeY);
-      for (xp = 0; xp <= W + 3; xp += 3) g.lineTo(xp, Math.max(yTop, Math.min(yBot, sy(mercY(Math.atan(-Math.cos(mv.cx + (xp - W / 2) / s - sLon) / tl))))));
-      g.lineTo(W, edgeY);
-      g.closePath();
-      g.fillStyle = "rgba(0,0,0,0.42)";
-      g.fill();
+      g2.beginPath();
+      g2.moveTo(0, edgeY);
+      for (xp = 0; xp <= W + 3; xp += 3) g2.lineTo(xp, Math.max(yTop, Math.min(yBot, sy(mercY(Math.atan(-Math.cos(mv.cx + (xp - W / 2) / s - sLon) / tl))))));
+      g2.lineTo(W, edgeY);
+      g2.closePath();
+      g2.fillStyle = "rgba(0,0,0,0.42)";
+      g2.fill();
       for (k = k0; k <= k1; k++) {
         var sxp = (sLon + TAU * k - mv.cx) * s + W / 2, syp = sy(mercY(sLat));
         if (sxp < -30 || sxp > W + 30) continue;
-        g.strokeStyle = "#ffd000";
-        g.lineWidth = 2;
-        g.beginPath();
+        g2.strokeStyle = "#ffd000";
+        g2.lineWidth = 2;
+        g2.beginPath();
         for (var ry = 0; ry < 8; ry++) {
           var ra = ry * Math.PI / 4;
-          g.moveTo(sxp + 10 * Math.cos(ra), syp + 10 * Math.sin(ra));
-          g.lineTo(sxp + 15 * Math.cos(ra), syp + 15 * Math.sin(ra));
+          g2.moveTo(sxp + 10 * Math.cos(ra), syp + 10 * Math.sin(ra));
+          g2.lineTo(sxp + 15 * Math.cos(ra), syp + 15 * Math.sin(ra));
         }
-        g.stroke();
-        g.fillStyle = "#ffd000";
-        g.strokeStyle = "#000";
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.arc(sxp, syp, 7, 0, TAU);
-        g.fill();
-        g.stroke();
+        g2.stroke();
+        g2.fillStyle = "#ffd000";
+        g2.strokeStyle = "#000";
+        g2.lineWidth = 1.5;
+        g2.beginPath();
+        g2.arc(sxp, syp, 7, 0, TAU);
+        g2.fill();
+        g2.stroke();
         if ($("tLabels").checked) {
-          g.fillStyle = "#ffd000";
-          g.textAlign = "left";
-          g.shadowColor = "#000";
-          g.shadowBlur = 3;
-          g.fillText("Sun", sxp + 19, syp);
-          g.shadowBlur = 0;
+          g2.fillStyle = "#ffd000";
+          g2.textAlign = "left";
+          g2.shadowColor = "#000";
+          g2.shadowBlur = 3;
+          g2.fillText("Sun", sxp + 19, syp);
+          g2.shadowBlur = 0;
         }
       }
       window.OrbitalSim && (window.OrbitalSim.subsolar = [sLat * R2D2, sLon * R2D2]);
@@ -5943,12 +6779,12 @@ a.doclink { font-size: 0.92em; }
       for (k = k0 - 1; k <= k1 + 1; k++) {
         world(k);
         if (closed) {
-          g.fillStyle = "rgba(64,224,255,0.13)";
-          g.fill(pc);
+          g2.fillStyle = "rgba(64,224,255,0.13)";
+          g2.fill(pc);
         }
-        g.strokeStyle = "rgba(64,224,255,0.9)";
-        g.lineWidth = 1.5 / s;
-        g.stroke(pc);
+        g2.strokeStyle = "rgba(64,224,255,0.9)";
+        g2.lineWidth = 1.5 / s;
+        g2.stroke(pc);
       }
     });
     function pieces(tr, iA, iB) {
@@ -5987,40 +6823,40 @@ a.doclink { font-size: 0.92em; }
       });
       for (kk = k0 - 1; kk <= k1 + 1; kk++) {
         world(kk);
-        g.lineJoin = "round";
+        g2.lineJoin = "round";
         if (fut.length) {
-          g.setLineDash([5 / s, 5 / s]);
-          g.strokeStyle = colour(i);
-          g.globalAlpha = sel ? 0.7 : 0.35;
-          g.lineWidth = 1.2 / s;
+          g2.setLineDash([5 / s, 5 / s]);
+          g2.strokeStyle = colour(i);
+          g2.globalAlpha = sel ? 0.7 : 0.35;
+          g2.lineWidth = 1.2 / s;
           fut.forEach(function(q) {
-            g.stroke(q.p);
+            g2.stroke(q.p);
           });
-          g.setLineDash([]);
+          g2.setLineDash([]);
         }
         if (sel || !many) {
-          g.strokeStyle = edge;
-          g.lineWidth = (sel ? 4.5 : 3.4) / s;
+          g2.strokeStyle = edge;
+          g2.lineWidth = (sel ? 4.5 : 3.4) / s;
           past.forEach(function(q) {
-            g.globalAlpha = 0.6 * q.a;
-            g.stroke(q.p);
+            g2.globalAlpha = 0.6 * q.a;
+            g2.stroke(q.p);
           });
         }
-        g.strokeStyle = colour(i);
-        g.lineWidth = (sel ? 2.4 : 1.6) / s;
+        g2.strokeStyle = colour(i);
+        g2.lineWidth = (sel ? 2.4 : 1.6) / s;
         past.forEach(function(q) {
-          g.globalAlpha = (sel ? 1 : 0.8) * q.a;
-          g.stroke(q.p);
+          g2.globalAlpha = (sel ? 1 : 0.8) * q.a;
+          g2.stroke(q.p);
         });
-        g.strokeStyle = "#000";
+        g2.strokeStyle = "#000";
         past.forEach(function(q) {
           if (q.sp) {
-            g.globalAlpha = 0.62 * q.a;
-            g.stroke(q.sp);
+            g2.globalAlpha = 0.62 * q.a;
+            g2.stroke(q.sp);
           }
         });
       }
-      g.globalAlpha = 1;
+      g2.globalAlpha = 1;
     });
     if (earth && selO && selO.passes && selO.trace) {
       var trS = selO.trace, TRs = trailOf(selO), pp = [];
@@ -6031,20 +6867,20 @@ a.doclink { font-size: 0.92em; }
       });
       for (k = k0 - 1; k <= k1 + 1; k++) {
         world(k);
-        g.lineJoin = "round";
-        g.strokeStyle = edge;
-        g.lineWidth = 6 / s;
+        g2.lineJoin = "round";
+        g2.strokeStyle = edge;
+        g2.lineWidth = 6 / s;
         pp.forEach(function(q) {
-          g.stroke(q);
+          g2.stroke(q);
         });
-        g.strokeStyle = "#ffe14a";
-        g.lineWidth = 3.2 / s;
+        g2.strokeStyle = "#ffe14a";
+        g2.lineWidth = 3.2 / s;
         pp.forEach(function(q) {
-          g.stroke(q);
+          g2.stroke(q);
         });
       }
     }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
     V.sats.forEach(function(o, i) {
       o.mapPts = [];
       if (!o.cur) return;
@@ -6053,31 +6889,31 @@ a.doclink { font-size: 0.92em; }
         var xx = (o.cur[0] + TAU * kk - mv.cx) * s + W / 2;
         if (xx < -40 || xx > W + 40) continue;
         o.mapPts.push([xx, yy]);
-        g.shadowColor = osm ? "#fff" : "#000";
+        g2.shadowColor = osm ? "#fff" : "#000";
         if (gone) {
-          g.strokeStyle = THEME.bad;
-          g.lineWidth = 2.4;
-          g.beginPath();
-          g.moveTo(xx - 5, yy - 5);
-          g.lineTo(xx + 5, yy + 5);
-          g.moveTo(xx + 5, yy - 5);
-          g.lineTo(xx - 5, yy + 5);
-          g.stroke();
+          g2.strokeStyle = THEME.bad;
+          g2.lineWidth = 2.4;
+          g2.beginPath();
+          g2.moveTo(xx - 5, yy - 5);
+          g2.lineTo(xx + 5, yy + 5);
+          g2.moveTo(xx + 5, yy - 5);
+          g2.lineTo(xx - 5, yy + 5);
+          g2.stroke();
         } else {
-          g.fillStyle = colour(i);
-          g.strokeStyle = edge;
-          g.lineWidth = 1.6;
-          g.beginPath();
-          g.arc(xx, yy, i === V.selected ? 6 : 4.5, 0, TAU);
-          g.fill();
-          g.stroke();
+          g2.fillStyle = colour(i);
+          g2.strokeStyle = edge;
+          g2.lineWidth = 1.6;
+          g2.beginPath();
+          g2.arc(xx, yy, i === V.selected ? 6 : 4.5, 0, TAU);
+          g2.fill();
+          g2.stroke();
         }
         if (showL) {
-          g.fillStyle = osm ? "#000" : gone ? THEME.bad : colour(i);
-          g.textAlign = "left";
-          g.shadowBlur = 4;
-          g.fillText(o.s.name, xx + 9, yy);
-          g.shadowBlur = 0;
+          g2.fillStyle = osm ? "#000" : gone ? THEME.bad : colour(i);
+          g2.textAlign = "left";
+          g2.shadowBlur = 4;
+          g2.fillText(o.s.name, xx + 9, yy);
+          g2.shadowBlur = 0;
         }
       }
     });
@@ -6086,23 +6922,23 @@ a.doclink { font-size: 0.92em; }
       for (var kk = k0; kk <= k1; kk++) {
         var xx = (gst.lon + TAU * kk - mv.cx) * s + W / 2;
         if (xx < -40 || xx > W + 40) continue;
-        g.shadowColor = "#000";
-        g.fillStyle = "#40e0ff";
-        g.strokeStyle = "#000";
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.moveTo(xx, yy - 7);
-        g.lineTo(xx + 6, yy + 5);
-        g.lineTo(xx - 6, yy + 5);
-        g.closePath();
-        g.fill();
-        g.stroke();
+        g2.shadowColor = "#000";
+        g2.fillStyle = "#40e0ff";
+        g2.strokeStyle = "#000";
+        g2.lineWidth = 1.5;
+        g2.beginPath();
+        g2.moveTo(xx, yy - 7);
+        g2.lineTo(xx + 6, yy + 5);
+        g2.lineTo(xx - 6, yy + 5);
+        g2.closePath();
+        g2.fill();
+        g2.stroke();
         if (showL) {
-          g.fillStyle = "#40e0ff";
-          g.textAlign = "left";
-          g.shadowBlur = 4;
-          g.fillText(gst.st.name, xx + 10, yy);
-          g.shadowBlur = 0;
+          g2.fillStyle = "#40e0ff";
+          g2.textAlign = "left";
+          g2.shadowBlur = 4;
+          g2.fillText(gst.st.name, xx + 10, yy);
+          g2.shadowBlur = 0;
         }
       }
     });
@@ -6110,7 +6946,7 @@ a.doclink { font-size: 0.92em; }
   var mp = {};
   var mpinch = 0;
   var mdown = null;
-  function init5() {
+  function init6() {
     mapCv = $("map");
     mctx = mapCv.getContext("2d");
     LATMAX = 2 * Math.atan(Math.exp(Math.PI)) - Math.PI / 2;
@@ -6198,19 +7034,19 @@ a.doclink { font-size: 0.92em; }
     };
     return q(Math.floor(m / 60)) + ":" + q(m % 60);
   }
-  function bevel(g, x, y, w, h, sunk) {
-    g.fillStyle = sunk ? "#808080" : "#fff";
-    g.fillRect(x, y, w, 1);
-    g.fillRect(x, y, 1, h);
-    g.fillStyle = sunk ? "#fff" : "#0a0a0a";
-    g.fillRect(x, y + h - 1, w, 1);
-    g.fillRect(x + w - 1, y, 1, h);
-    g.fillStyle = sunk ? "#0a0a0a" : "#dfdfdf";
-    g.fillRect(x + 1, y + 1, w - 2, 1);
-    g.fillRect(x + 1, y + 1, 1, h - 2);
-    g.fillStyle = sunk ? "#dfdfdf" : "#808080";
-    g.fillRect(x + 1, y + h - 2, w - 2, 1);
-    g.fillRect(x + w - 2, y + 1, 1, h - 2);
+  function bevel(g2, x, y, w, h, sunk) {
+    g2.fillStyle = sunk ? "#808080" : "#fff";
+    g2.fillRect(x, y, w, 1);
+    g2.fillRect(x, y, 1, h);
+    g2.fillStyle = sunk ? "#fff" : "#0a0a0a";
+    g2.fillRect(x, y + h - 1, w, 1);
+    g2.fillRect(x + w - 1, y, 1, h);
+    g2.fillStyle = sunk ? "#0a0a0a" : "#dfdfdf";
+    g2.fillRect(x + 1, y + 1, w - 2, 1);
+    g2.fillRect(x + 1, y + 1, 1, h - 2);
+    g2.fillStyle = sunk ? "#dfdfdf" : "#808080";
+    g2.fillRect(x + 1, y + h - 2, w - 2, 1);
+    g2.fillRect(x + w - 2, y + 1, 1, h - 2);
   }
   function interp(ta, ha, t) {
     var n = ta.length;
@@ -6286,29 +7122,29 @@ a.doclink { font-size: 0.92em; }
   }
   var SPECS;
   function drawChart(sp, id) {
-    var dpr = Math.min(window.devicePixelRatio || 1, 2), CW = stage.clientWidth, CH = stage.clientHeight, W = CW, H = CH - ($("transport").offsetHeight || 0), g = lctx, k;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2), CW = stage.clientWidth, CH = stage.clientHeight, W = CW, H = CH - ($("transport").offsetHeight || 0), g2 = lctx, k;
     if (ltCv.width !== Math.round(CW * dpr) || ltCv.height !== Math.round(CH * dpr)) {
       ltCv.width = Math.round(CW * dpr);
       ltCv.height = Math.round(CH * dpr);
     }
     ltHits = [];
-    if (sp.draw) return sp.draw(sp, id, { g, dpr, CW, CH, W, H });
+    if (sp.draw) return sp.draw(sp, id, { g: g2, dpr, CW, CH, W, H });
     var why = sp.need(), ser = why ? [] : sp.series();
     if (why || !ser.length) {
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.fillStyle = "#c0c0c0";
-      g.fillRect(0, 0, CW, CH);
-      g.font = CHART_FONT;
-      g.textBaseline = "middle";
-      g.fillStyle = "#000";
-      g.textAlign = "center";
-      g.fillText(why || sp.empty, W / 2, H / 2);
+      g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g2.fillStyle = "#c0c0c0";
+      g2.fillRect(0, 0, CW, CH);
+      g2.font = CHART_FONT;
+      g2.textBaseline = "middle";
+      g2.fillStyle = "#000";
+      g2.textAlign = "center";
+      g2.fillText(why || sp.empty, W / 2, H / 2);
       return;
     }
     var key = [id, V.selected, CW, CH, H, dpr, V.planSeq].join("|"), lay;
     if (chartCache.key !== key) {
       var narrow = W < 640, legW = narrow ? 0 : Math.min(280, Math.max(215, W * 0.27)), L = 72, T2 = 70, R = W - legW - (narrow ? 12 : 24), B2 = H - (narrow ? 64 : 46);
-      var tEnd = V.plan.times[V.plan.times.length - 1], days = tEnd > 2 * 86400, xu = days ? 86400 : 3600, y0 = Infinity, y1 = -Infinity;
+      var tEnd = V.plan.times[V.plan.times.length - 1], days2 = tEnd > 2 * 86400, xu = days2 ? 86400 : 3600, y0 = Infinity, y1 = -Infinity;
       ser.forEach(function(q) {
         [q.d.h, q.d.raw].forEach(function(arr) {
           if (arr) for (k = 0; k < arr.length; k++) {
@@ -6342,7 +7178,7 @@ a.doclink { font-size: 0.92em; }
       c.fillStyle = "#fff";
       c.fillRect(L, T2, R - L, B2 - T2);
       bevel(c, L - 2, T2 - 2, R - L + 4, B2 - T2 + 4, true);
-      var yst = sp.step((y1 - y0) / Math.max(3, (B2 - T2) / 45)), xst = pick(days ? [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100] : [0.25, 0.5, 1, 2, 3, 6, 12, 24], tEnd / xu / Math.max(2, (R - L) / 90)), v;
+      var yst = sp.step((y1 - y0) / Math.max(3, (B2 - T2) / 45)), xst = pick(days2 ? [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100] : [0.25, 0.5, 1, 2, 3, 6, 12, 24], tEnd / xu / Math.max(2, (R - L) / 90)), v;
       c.lineWidth = 1;
       c.setLineDash([1, 2]);
       c.strokeStyle = "#a0a0a0";
@@ -6366,7 +7202,7 @@ a.doclink { font-size: 0.92em; }
         c.fillText(String(+v.toFixed(2)), xx, B2 + 12);
       }
       c.setLineDash([]);
-      c.fillText("Elapsed time (" + (days ? "days" : "hours") + ")", (L + R) / 2, B2 + 30);
+      c.fillText("Elapsed time (" + (days2 ? "days" : "hours") + ")", (L + R) / 2, B2 + 30);
       if (sp.note && !narrow) {
         c.textAlign = "right";
         c.fillText(sp.note, R, T2 - 12);
@@ -6444,34 +7280,34 @@ a.doclink { font-size: 0.92em; }
       chartCache = { key, cv: oc, lay: { narrow, L, T: T2, R, B: B2, tEnd, y0, y1 } };
     }
     lay = chartCache.lay;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.drawImage(chartCache.cv, 0, 0);
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.font = CHART_FONT;
-    g.textBaseline = "middle";
+    g2.setTransform(1, 0, 0, 1, 0, 0);
+    g2.drawImage(chartCache.cv, 0, 0);
+    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.font = CHART_FONT;
+    g2.textBaseline = "middle";
     var L2 = lay.L, T22 = lay.T, R2 = lay.R, B22 = lay.B, xs2 = function(t) {
       return L2 + (R2 - L2) * t / lay.tEnd;
     }, ys2 = function(h) {
       return B22 - (B22 - T22) * (h - lay.y0) / (lay.y1 - lay.y0);
     };
     var cx = Math.round(xs2(Math.min(V.simT, lay.tEnd))) + 0.5;
-    g.strokeStyle = "#000080";
-    g.lineWidth = 1;
-    g.beginPath();
-    g.moveTo(cx, T22);
-    g.lineTo(cx, B22);
-    g.stroke();
+    g2.strokeStyle = "#000080";
+    g2.lineWidth = 1;
+    g2.beginPath();
+    g2.moveTo(cx, T22);
+    g2.lineTo(cx, B22);
+    g2.stroke();
     if (!sp.points) ser.forEach(function(q) {
       var d = q.d, ta = d.raw ? d.rt : d.t, ha = d.raw || d.h;
       if (V.simT > ta[ta.length - 1] + 1e-6) return;
       var py = ys2(interp(ta, ha, V.simT));
       if (py < T22 || py > B22) return;
-      g.fillStyle = chartColour(q.i);
-      g.strokeStyle = "#000";
-      g.beginPath();
-      g.arc(cx, py, q.i === V.selected ? 4.5 : 3.5, 0, TAU);
-      g.fill();
-      g.stroke();
+      g2.fillStyle = chartColour(q.i);
+      g2.strokeStyle = "#000";
+      g2.beginPath();
+      g2.arc(cx, py, q.i === V.selected ? 4.5 : 3.5, 0, TAU);
+      g2.fill();
+      g2.stroke();
     });
     var rowH = 18, tNow = function(q) {
       var ta = q.d.raw ? q.d.rt : q.d.t;
@@ -6481,72 +7317,72 @@ a.doclink { font-size: 0.92em; }
       var qs = ser.filter(function(q) {
         return q.i === V.selected;
       })[0] || ser[0];
-      g.fillStyle = chartColour(qs.i);
-      g.fillRect(L2, B22 + 44, 10, 10);
-      g.fillStyle = "#000";
-      g.textAlign = "left";
-      g.fillText(qs.name + "  " + sp.now(qs.d, tNow(qs)) + "  " + sp.drift(qs.d), L2 + 16, B22 + 49);
+      g2.fillStyle = chartColour(qs.i);
+      g2.fillRect(L2, B22 + 44, 10, 10);
+      g2.fillStyle = "#000";
+      g2.textAlign = "left";
+      g2.fillText(qs.name + "  " + sp.now(qs.d, tNow(qs)) + "  " + sp.drift(qs.d), L2 + 16, B22 + 49);
       return;
     }
     var lx = R2 + 14, lw = W - lx - 8, maxRows = Math.max(1, Math.floor((B22 - T22 - 26) / rowH)), shown = ser.slice(0, maxRows), lh = 24 + shown.length * rowH + (ser.length > maxRows ? rowH : 0) + 6;
-    g.fillStyle = "#c0c0c0";
-    g.fillRect(lx, T22 - 2, lw, lh);
-    bevel(g, lx, T22 - 2, lw, lh, false);
-    var grad = g.createLinearGradient(lx + 3, 0, lx + lw - 3, 0);
+    g2.fillStyle = "#c0c0c0";
+    g2.fillRect(lx, T22 - 2, lw, lh);
+    bevel(g2, lx, T22 - 2, lw, lh, false);
+    var grad = g2.createLinearGradient(lx + 3, 0, lx + lw - 3, 0);
     grad.addColorStop(0, "#000080");
     grad.addColorStop(1, "#1084d0");
-    g.fillStyle = grad;
-    g.fillRect(lx + 3, T22 + 1, lw - 6, 18);
-    g.fillStyle = "#fff";
-    g.textAlign = "left";
-    g.font = "bold " + CHART_FONT;
+    g2.fillStyle = grad;
+    g2.fillRect(lx + 3, T22 + 1, lw - 6, 18);
+    g2.fillStyle = "#fff";
+    g2.textAlign = "left";
+    g2.font = "bold " + CHART_FONT;
     var ttl = sp.title();
-    while (g.measureText(ttl).width > lw - 16 && ttl.length > 6) ttl = ttl.slice(0, -2) + "\u2026";
-    g.fillText(ttl, lx + 8, T22 + 10);
-    g.font = CHART_FONT;
+    while (g2.measureText(ttl).width > lw - 16 && ttl.length > 6) ttl = ttl.slice(0, -2) + "\u2026";
+    g2.fillText(ttl, lx + 8, T22 + 10);
+    g2.font = CHART_FONT;
     shown.forEach(function(q, j) {
       var ry = T22 + 24 + j * rowH, sel = q.i === V.selected, right = sp.now(q.d, tNow(q)) + "  " + sp.drift(q.d);
       if (sel) {
-        g.fillStyle = "#000080";
-        g.fillRect(lx + 4, ry, lw - 8, rowH);
+        g2.fillStyle = "#000080";
+        g2.fillRect(lx + 4, ry, lw - 8, rowH);
       }
-      g.fillStyle = chartColour(q.i);
-      g.fillRect(lx + 9, ry + 4, 10, 10);
-      g.strokeStyle = sel ? "#fff" : "#000";
-      g.strokeRect(lx + 9.5, ry + 4.5, 9, 9);
-      g.fillStyle = sel ? "#fff" : "#000";
-      g.textAlign = "left";
-      var name = q.name, room = lw - 40 - g.measureText(right).width;
-      while (g.measureText(name).width > room && name.length > 3) name = name.slice(0, -2) + "\u2026";
-      g.fillText(name, lx + 25, ry + rowH / 2);
-      g.textAlign = "right";
-      g.fillText(right, lx + lw - 10, ry + rowH / 2);
+      g2.fillStyle = chartColour(q.i);
+      g2.fillRect(lx + 9, ry + 4, 10, 10);
+      g2.strokeStyle = sel ? "#fff" : "#000";
+      g2.strokeRect(lx + 9.5, ry + 4.5, 9, 9);
+      g2.fillStyle = sel ? "#fff" : "#000";
+      g2.textAlign = "left";
+      var name = q.name, room = lw - 40 - g2.measureText(right).width;
+      while (g2.measureText(name).width > room && name.length > 3) name = name.slice(0, -2) + "\u2026";
+      g2.fillText(name, lx + 25, ry + rowH / 2);
+      g2.textAlign = "right";
+      g2.fillText(right, lx + lw - 10, ry + rowH / 2);
       ltHits.push({ x: lx + 4, y: ry, w: lw - 8, h: rowH, i: q.i });
     });
     if (ser.length > maxRows) {
-      g.fillStyle = "#000";
-      g.textAlign = "left";
-      g.fillText("and " + (ser.length - maxRows) + " more", lx + 25, T22 + 24 + shown.length * rowH + rowH / 2);
+      g2.fillStyle = "#000";
+      g2.textAlign = "left";
+      g2.fillText("and " + (ser.length - maxRows) + " more", lx + 25, T22 + 24 + shown.length * rowH + rowH / 2);
     }
   }
   function passCut(p) {
     return p.openStart && p.openEnd ? "both" : p.openStart ? "start" : p.openEnd ? "end" : "no";
   }
   function drawPasses(sp, id, K) {
-    var g = K.g, CW = K.CW, CH = K.CH, W = K.W, H = K.H, dpr = K.dpr, why = sp.need(), v;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = "#c0c0c0";
-    g.fillRect(0, 0, CW, CH);
-    g.font = CHART_FONT;
-    g.textBaseline = "middle";
+    var g2 = K.g, CW = K.CW, CH = K.CH, W = K.W, H = K.H, dpr = K.dpr, why = sp.need(), v;
+    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.fillStyle = "#c0c0c0";
+    g2.fillRect(0, 0, CW, CH);
+    g2.font = CHART_FONT;
+    g2.textBaseline = "middle";
     if (why) {
-      g.fillStyle = "#000";
-      g.textAlign = "center";
-      g.fillText(why, W / 2, H / 2);
+      g2.fillStyle = "#000";
+      g2.textAlign = "center";
+      g2.fillText(why, W / 2, H / 2);
       return;
     }
     var o = V.sats[V.selected], P = o.passes, narrow = W < 640, legW = narrow ? 0 : Math.min(250, Math.max(190, W * 0.24)), L = 112, T2 = 70, R = W - legW - (narrow ? 12 : 24), B2 = H - (narrow ? 64 : 46);
-    var tEnd = V.plan.times[V.plan.times.length - 1], days = tEnd > 2 * 86400, xu = days ? 86400 : 3600, xs = function(t) {
+    var tEnd = V.plan.times[V.plan.times.length - 1], days2 = tEnd > 2 * 86400, xu = days2 ? 86400 : 3600, xs = function(t) {
       return L + (R - L) * t / tEnd;
     };
     var rows = P.byStation.map(function(r) {
@@ -6555,112 +7391,247 @@ a.doclink { font-size: 0.92em; }
     var maxRows = Math.max(2, Math.floor((B2 - T2) / 16)), hidden = Math.max(0, rows.length + 1 - maxRows);
     rows = rows.slice(0, rows.length - hidden).concat([anyRow]);
     var rh = Math.min(34, (B2 - T2) / rows.length), plotB = T2 + rh * rows.length, col = chartColour(V.selected), ns = P.network.stats;
-    g.fillStyle = "#fff";
-    g.fillRect(L, T2, R - L, plotB - T2);
-    bevel(g, L - 2, T2 - 2, R - L + 4, plotB - T2 + 4, true);
-    var xst = pick(days ? [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100] : [0.25, 0.5, 1, 2, 3, 6, 12, 24], tEnd / xu / Math.max(2, (R - L) / 90));
-    g.lineWidth = 1;
-    g.setLineDash([1, 2]);
-    g.strokeStyle = "#a0a0a0";
-    g.fillStyle = "#000";
-    g.textAlign = "center";
+    g2.fillStyle = "#fff";
+    g2.fillRect(L, T2, R - L, plotB - T2);
+    bevel(g2, L - 2, T2 - 2, R - L + 4, plotB - T2 + 4, true);
+    var xst = pick(days2 ? [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100] : [0.25, 0.5, 1, 2, 3, 6, 12, 24], tEnd / xu / Math.max(2, (R - L) / 90));
+    g2.lineWidth = 1;
+    g2.setLineDash([1, 2]);
+    g2.strokeStyle = "#a0a0a0";
+    g2.fillStyle = "#000";
+    g2.textAlign = "center";
     for (v = 0; v <= tEnd / xu + 1e-9; v += xst) {
       var xx = Math.round(xs(v * xu)) + 0.5;
-      g.beginPath();
-      g.moveTo(xx, T2);
-      g.lineTo(xx, plotB);
-      g.stroke();
-      g.fillText(String(+v.toFixed(2)), xx, plotB + 12);
+      g2.beginPath();
+      g2.moveTo(xx, T2);
+      g2.lineTo(xx, plotB);
+      g2.stroke();
+      g2.fillText(String(+v.toFixed(2)), xx, plotB + 12);
     }
-    g.setLineDash([]);
-    g.fillText("Elapsed time (" + (days ? "days" : "hours") + ")", (L + R) / 2, plotB + 30);
+    g2.setLineDash([]);
+    g2.fillText("Elapsed time (" + (days2 ? "days" : "hours") + ")", (L + R) / 2, plotB + 30);
     rows.forEach(function(r, j) {
       var y = T2 + j * rh;
       if (r.any) {
-        g.fillStyle = "#e4eaff";
-        g.fillRect(L, y, R - L, rh);
-        g.strokeStyle = "#000080";
-        g.beginPath();
-        g.moveTo(L, y + 0.5);
-        g.lineTo(R, y + 0.5);
-        g.stroke();
+        g2.fillStyle = "#e4eaff";
+        g2.fillRect(L, y, R - L, rh);
+        g2.strokeStyle = "#000080";
+        g2.beginPath();
+        g2.moveTo(L, y + 0.5);
+        g2.lineTo(R, y + 0.5);
+        g2.stroke();
       } else if (j % 2) {
-        g.fillStyle = "#f0f0f0";
-        g.fillRect(L, y, R - L, rh);
+        g2.fillStyle = "#f0f0f0";
+        g2.fillRect(L, y, R - L, rh);
       }
       var nm = r.name;
-      g.fillStyle = "#000";
-      g.textAlign = "right";
-      while (g.measureText(nm).width > L - 14 && nm.length > 3) nm = nm.slice(0, -2) + "\u2026";
-      g.fillText(nm, L - 8, y + rh / 2);
+      g2.fillStyle = "#000";
+      g2.textAlign = "right";
+      while (g2.measureText(nm).width > L - 14 && nm.length > 3) nm = nm.slice(0, -2) + "\u2026";
+      g2.fillText(nm, L - 8, y + rh / 2);
       r.passes.forEach(function(p) {
         var x0 = xs(p.aos), w = Math.max(2, xs(p.los) - x0);
-        g.globalAlpha = p.openStart || p.openEnd ? 0.5 : 1;
-        g.fillStyle = r.any ? "#000080" : col;
-        g.fillRect(x0, y + 3, w, rh - 6);
-        g.globalAlpha = 1;
+        g2.globalAlpha = p.openStart || p.openEnd ? 0.5 : 1;
+        g2.fillStyle = r.any ? "#000080" : col;
+        g2.fillRect(x0, y + 3, w, rh - 6);
+        g2.globalAlpha = 1;
         if (w >= 6) {
           var xm = Math.round(xs(p.tMax)) + 0.5;
-          g.strokeStyle = "#fff";
-          g.beginPath();
-          g.moveTo(xm, y + 4);
-          g.lineTo(xm, y + rh - 4);
-          g.stroke();
+          g2.strokeStyle = "#fff";
+          g2.beginPath();
+          g2.moveTo(xm, y + 4);
+          g2.lineTo(xm, y + rh - 4);
+          g2.stroke();
         }
       });
     });
     var cx = Math.round(xs(Math.min(V.simT, tEnd))) + 0.5;
-    g.strokeStyle = "#000080";
-    g.beginPath();
-    g.moveTo(cx, T2);
-    g.lineTo(cx, plotB);
-    g.stroke();
-    g.fillStyle = "#000";
-    g.textAlign = "left";
-    g.fillText(o.s.name + ", any station: " + ns.passes + " passes" + (ns.perDay !== null ? ", " + ns.perDay.toFixed(1) + " a day, " + (ns.contactPerDayS / 60).toFixed(1) + " min of contact a day" : "") + (ns.maxGapS !== null ? ", longest gap " + (ns.maxGapS / 3600).toFixed(1) + " h" : ""), 14, plotB + 50);
-    g.fillStyle = "#404040";
-    g.fillText("White tick: highest point.  Faded bar: cut by the start or end of the run." + (hidden ? "  " + hidden + " more station" + (hidden > 1 ? "s" : "") + " are in the Save CSV." : ""), 14, plotB + 68);
+    g2.strokeStyle = "#000080";
+    g2.beginPath();
+    g2.moveTo(cx, T2);
+    g2.lineTo(cx, plotB);
+    g2.stroke();
+    g2.fillStyle = "#000";
+    g2.textAlign = "left";
+    g2.fillText(o.s.name + ", any station: " + ns.passes + " passes" + (ns.perDay !== null ? ", " + ns.perDay.toFixed(1) + " a day, " + (ns.contactPerDayS / 60).toFixed(1) + " min of contact a day" : "") + (ns.maxGapS !== null ? ", longest gap " + (ns.maxGapS / 3600).toFixed(1) + " h" : ""), 14, plotB + 50);
+    g2.fillStyle = "#404040";
+    g2.fillText("White tick: highest point.  Faded bar: cut by the start or end of the run." + (hidden ? "  " + hidden + " more station" + (hidden > 1 ? "s" : "") + " are in the Save CSV." : ""), 14, plotB + 68);
     if (narrow) return;
     var lx = R + 14, lw = W - lx - 8, rowH = 18, maxS = Math.max(1, Math.floor((plotB - T2 - 26) / rowH)), shown = V.sats.slice(0, maxS), lh = 24 + shown.length * rowH + (V.sats.length > maxS ? rowH : 0) + 6;
-    g.fillStyle = "#c0c0c0";
-    g.fillRect(lx, T2 - 2, lw, lh);
-    bevel(g, lx, T2 - 2, lw, lh, false);
-    var grad = g.createLinearGradient(lx + 3, 0, lx + lw - 3, 0);
+    g2.fillStyle = "#c0c0c0";
+    g2.fillRect(lx, T2 - 2, lw, lh);
+    bevel(g2, lx, T2 - 2, lw, lh, false);
+    var grad = g2.createLinearGradient(lx + 3, 0, lx + lw - 3, 0);
     grad.addColorStop(0, "#000080");
     grad.addColorStop(1, "#1084d0");
-    g.fillStyle = grad;
-    g.fillRect(lx + 3, T2 + 1, lw - 6, 18);
-    g.fillStyle = "#fff";
-    g.textAlign = "left";
-    g.font = "bold " + CHART_FONT;
-    g.fillText("Passes, any station", lx + 8, T2 + 10);
-    g.font = CHART_FONT;
+    g2.fillStyle = grad;
+    g2.fillRect(lx + 3, T2 + 1, lw - 6, 18);
+    g2.fillStyle = "#fff";
+    g2.textAlign = "left";
+    g2.font = "bold " + CHART_FONT;
+    g2.fillText("Passes, any station", lx + 8, T2 + 10);
+    g2.font = CHART_FONT;
     shown.forEach(function(q, j) {
       var ry = T2 + 24 + j * rowH, sel = j === V.selected, right = q.passes ? q.passes.network.stats.passes + " passes" : "";
       if (sel) {
-        g.fillStyle = "#000080";
-        g.fillRect(lx + 4, ry, lw - 8, rowH);
+        g2.fillStyle = "#000080";
+        g2.fillRect(lx + 4, ry, lw - 8, rowH);
       }
-      g.fillStyle = chartColour(j);
-      g.fillRect(lx + 9, ry + 4, 10, 10);
-      g.strokeStyle = sel ? "#fff" : "#000";
-      g.strokeRect(lx + 9.5, ry + 4.5, 9, 9);
-      g.fillStyle = sel ? "#fff" : "#000";
-      g.textAlign = "left";
-      var nm = q.s.name, room = lw - 40 - g.measureText(right).width;
-      while (g.measureText(nm).width > room && nm.length > 3) nm = nm.slice(0, -2) + "\u2026";
-      g.fillText(nm, lx + 25, ry + rowH / 2);
-      g.textAlign = "right";
-      g.fillText(right, lx + lw - 10, ry + rowH / 2);
+      g2.fillStyle = chartColour(j);
+      g2.fillRect(lx + 9, ry + 4, 10, 10);
+      g2.strokeStyle = sel ? "#fff" : "#000";
+      g2.strokeRect(lx + 9.5, ry + 4.5, 9, 9);
+      g2.fillStyle = sel ? "#fff" : "#000";
+      g2.textAlign = "left";
+      var nm = q.s.name, room = lw - 40 - g2.measureText(right).width;
+      while (g2.measureText(nm).width > room && nm.length > 3) nm = nm.slice(0, -2) + "\u2026";
+      g2.fillText(nm, lx + 25, ry + rowH / 2);
+      g2.textAlign = "right";
+      g2.fillText(right, lx + lw - 10, ry + rowH / 2);
       ltHits.push({ x: lx + 4, y: ry, w: lw - 8, h: rowH, i: j });
     });
     if (V.sats.length > maxS) {
-      g.fillStyle = "#000";
-      g.textAlign = "left";
-      g.fillText("and " + (V.sats.length - maxS) + " more", lx + 25, T2 + 24 + shown.length * rowH + rowH / 2);
+      g2.fillStyle = "#000";
+      g2.textAlign = "left";
+      g2.fillText("and " + (V.sats.length - maxS) + " more", lx + 25, T2 + 24 + shown.length * rowH + rowH / 2);
     }
   }
-  function init6() {
+  function tradePoints(ph) {
+    var pts = ph.trade.map(function(p) {
+      return { kind: "trade", days: p.days, analytic: p.analytic, refined: p.refined };
+    }), d = runDays(ph);
+    pts.push({ kind: "this_run", days: d, analytic: analyticAt(ph, d), refined: ph.totals.dv });
+    return pts;
+  }
+  function runDays(ph) {
+    var c = V.plan.meta.config.phasing || {};
+    return typeof c.max_days === "number" ? c.max_days : ph.totals.campaign / 86400;
+  }
+  function analyticAt(ph, days2) {
+    var t = days2 * 86400 - ph.tradeT0;
+    return t > 0 ? ph.K / t : Infinity;
+  }
+  function drawPhasing(sp, id, K) {
+    var g2 = K.g, CW = K.CW, CH = K.CH, W = K.W, H = K.H, dpr = K.dpr, why = sp.need(), v;
+    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.fillStyle = "#c0c0c0";
+    g2.fillRect(0, 0, CW, CH);
+    g2.font = CHART_FONT;
+    g2.textBaseline = "middle";
+    if (why) {
+      g2.fillStyle = "#000";
+      g2.textAlign = "center";
+      g2.fillText(why, W / 2, H / 2);
+      return;
+    }
+    var ph = V.plan.phasing, here = runDays(ph), all = ph.trade.map(function(p) {
+      return p.days;
+    }).concat([here]);
+    var dMin = Math.min.apply(null, all), dMax = Math.max.apply(null, all), t0d = ph.tradeT0 / 86400;
+    var x0 = Math.max(t0d * 1.15, dMin * 0.7), x1 = dMax * 1.15;
+    if (x1 <= x0) x1 = x0 * 2;
+    var ys = ph.trade.map(function(p) {
+      return p.refined;
+    }).filter(function(q) {
+      return q !== null;
+    }).concat([ph.totals.dv]), yTop = Math.max.apply(null, ys);
+    var y1 = Math.max(yTop, Math.min(analyticAt(ph, x0), 2.5 * yTop)) * 1.12;
+    var narrow = W < 640, L = 72, T2 = 70, R = W - (narrow ? 12 : 24), B2 = H - (narrow ? 96 : 86);
+    var xs = function(d2) {
+      return L + (R - L) * (d2 - x0) / (x1 - x0);
+    }, yv = function(q) {
+      return B2 - (B2 - T2) * q / y1;
+    };
+    g2.fillStyle = "#fff";
+    g2.fillRect(L, T2, R - L, B2 - T2);
+    bevel(g2, L - 2, T2 - 2, R - L + 4, B2 - T2 + 4, true);
+    var yst = nice(y1 / Math.max(3, (B2 - T2) / 45)), xst = nice((x1 - x0) / Math.max(2, (R - L) / 90));
+    g2.lineWidth = 1;
+    g2.setLineDash([1, 2]);
+    g2.strokeStyle = "#a0a0a0";
+    g2.fillStyle = "#000";
+    g2.textAlign = "right";
+    for (v = 0; v <= y1 + 1e-9; v += yst) {
+      var yy = Math.round(yv(v)) + 0.5;
+      g2.beginPath();
+      g2.moveTo(L, yy);
+      g2.lineTo(R, yy);
+      g2.stroke();
+      g2.fillText(v.toFixed(dec(yst)), L - 6, yy);
+    }
+    g2.textAlign = "center";
+    for (v = Math.ceil(x0 / xst - 1e-9) * xst; v <= x1 + 1e-9; v += xst) {
+      var xx = Math.round(xs(v)) + 0.5;
+      g2.beginPath();
+      g2.moveTo(xx, T2);
+      g2.lineTo(xx, B2);
+      g2.stroke();
+      g2.fillText(String(+v.toFixed(dec(xst))), xx, B2 + 12);
+    }
+    g2.setLineDash([]);
+    g2.fillText("Campaign length (days)", (L + R) / 2, B2 + 30);
+    g2.save();
+    g2.translate(14, (T2 + B2) / 2);
+    g2.rotate(-Math.PI / 2);
+    g2.fillText("Total delta-v, all satellites (m/s)", 0, 0);
+    g2.restore();
+    g2.save();
+    g2.beginPath();
+    g2.rect(L, T2, R - L, B2 - T2);
+    g2.clip();
+    g2.strokeStyle = "#000080";
+    g2.lineWidth = 2;
+    g2.beginPath();
+    for (var k = 0, first = true; k <= 240; k++) {
+      var d = x0 + (x1 - x0) * k / 240, a = analyticAt(ph, d);
+      if (!isFinite(a)) continue;
+      var py = Math.max(T2 - 10, yv(a));
+      if (first) {
+        g2.moveTo(xs(d), py);
+        first = false;
+      } else g2.lineTo(xs(d), py);
+    }
+    g2.stroke();
+    ph.trade.forEach(function(p) {
+      var px = xs(p.days);
+      if (p.refined === null) {
+        g2.strokeStyle = "#800000";
+        g2.beginPath();
+        g2.moveTo(px - 4, B2 - 10);
+        g2.lineTo(px + 4, B2 - 2);
+        g2.moveTo(px + 4, B2 - 10);
+        g2.lineTo(px - 4, B2 - 2);
+        g2.stroke();
+        return;
+      }
+      var py2 = yv(p.refined);
+      g2.fillStyle = chartColour(0);
+      g2.fillRect(px - 4, py2 - 4, 8, 8);
+      g2.strokeStyle = "#000";
+      g2.lineWidth = 1;
+      g2.strokeRect(px - 3.5, py2 - 3.5, 7, 7);
+    });
+    var hx = xs(here), hy = yv(ph.totals.dv);
+    g2.fillStyle = "#c00000";
+    g2.strokeStyle = "#000";
+    g2.beginPath();
+    g2.moveTo(hx, hy - 7);
+    g2.lineTo(hx + 7, hy);
+    g2.lineTo(hx, hy + 7);
+    g2.lineTo(hx - 7, hy);
+    g2.closePath();
+    g2.fill();
+    g2.stroke();
+    g2.restore();
+    g2.fillStyle = "#000";
+    g2.textAlign = "left";
+    g2.fillText("This run: " + ph.totals.dv.toFixed(2) + " m/s for " + ph.sats.length + " satellites, all in slot after " + (ph.totals.campaign / 86400).toFixed(2) + " days" + (ph.totals.propellant !== null ? ", " + ph.totals.propellant.toFixed(2) + " kg of propellant" : "") + ".", 14, B2 + 50);
+    g2.fillStyle = "#404040";
+    g2.fillText(narrow ? "Line: analytic. Squares: planned. Diamond: this run." : "Line: analytic, (2/3) a \u03A3|\u0394\u03B8| / t (half the time, twice the delta-v).  Squares: planned in the full force model (phasing.trade).  Diamond: this run." + (ph.trade.some(function(p) {
+      return p.refined === null;
+    }) ? "  Cross: no plan fits." : ""), 14, B2 + 68);
+  }
+  function init7() {
     ltCv = $("ltan");
     lctx = ltCv.getContext("2d");
     V.dut1 = 0;
@@ -6843,6 +7814,26 @@ a.doclink { font-size: 0.92em; }
           });
         }
       },
+      phasing: {
+        title: function() {
+          return "Phasing trade";
+        },
+        label: "Phasing: total delta-v against campaign length",
+        draw: drawPhasing,
+        need: function() {
+          return V.plan.phasing ? null : "No phasing in this run. Add a phasing block to the config (see the Documentation tab).";
+        },
+        series: function() {
+          return V.plan.phasing ? [V.plan.phasing] : [];
+        },
+        csv: function() {
+          return csvJoin("kind,campaign_days,analytic_dv_m_s,refined_dv_m_s", function(L) {
+            tradePoints(V.plan.phasing).forEach(function(p) {
+              L.push([p.kind, p.days.toFixed(6), isFinite(p.analytic) ? p.analytic.toFixed(6) : "", p.refined === null ? "" : p.refined.toFixed(6)].join(","));
+            });
+          });
+        }
+      },
       range: {
         title: function() {
           return "Range from " + V.sats[V.selected].s.name;
@@ -6937,7 +7928,7 @@ a.doclink { font-size: 0.92em; }
 <p>A run is described by one JSON config. The JSON box in the app ("Edit config as JSON") is the source of truth, and the setup form edits it. The same config is written into every <code>plan.csv</code>, so a run can be repeated exactly. Every example on this page is a complete config: paste it into the JSON box and press Run. The test suite runs each one.</p>
 <p>Before a run, the whole config is checked and every problem is listed by field name. Warnings (a coarse step, predicted space weather and so on) are listed too, but do not stop the run.</p>
 <h3 id="config-reference--field-summary">Field summary</h3>
-<div class="doc-tablewrap"><table class="doc-table"><tr><th>Field</th><th>Meaning</th></tr><tr><td><code>parent</code></td><td>Required. <code>{"shape": "earth_default"}</code>, or <code>{"shape": "sphere_uniform", "radius_m", "density_kg_m3", "rotation": {...}}</code> for a uniform body. <a href="#config-reference--parent" data-doc>Details</a></td></tr><tr><td><code>earth_orientation.dut1_s</code></td><td>Optional, Earth only. UT1 minus UTC in seconds, -0.9 to 0.9. Default 0.</td></tr><tr><td><code>start_epoch</code></td><td>Required. <code>"YYYY-MM-DDThh:mm:ss.sss SCALE"</code>, SCALE one of UTC, TAI, TT, TDB, GPS.</td></tr><tr><td><code>duration</code> or <code>end_epoch</code></td><td>One of them. Seconds, or an ISO 8601 duration such as <code>"P1DT6H"</code>; or an end epoch in the start_epoch format.</td></tr><tr><td><code>integrator</code></td><td>Required. <code>{"type": "rk4", "time_step_s": 10}</code> (fixed step) or <code>{"type": "dop853", "rtol": 1e-10, "atol": 1e-6}</code> (adaptive; optional <code>max_step_s</code>, <code>initial_step_s</code>). <a href="#config-reference--integrator" data-doc>Details</a></td></tr><tr><td><code>output_step_s</code></td><td>Required. Spacing of rows in plan.csv, independent of the integration step.</td></tr><tr><td><code>force_model</code></td><td>Optional; gravity is always on. <code>"gravity_only"</code>, or an object with <code>drag</code>, <code>srp</code>, <code>third_body</code>, <code>atmosphere</code>, <code>space_weather</code>. <a href="#config-reference--force_model" data-doc>Details</a></td></tr><tr><td><code>satellites</code></td><td>Required. <code>count</code>, <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>, <code>names</code> or <code>name_prefix</code>, and <code>orbits</code> or <code>pattern</code>. <a href="#config-reference--satellites" data-doc>Details</a></td></tr><tr><td><code>satellites.orbits[ ]</code></td><td>One per satellite: <code>"keplerian"</code>, <code>"cartesian"</code> or <code>"tle"</code>, each able to override <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>. <a href="#config-reference--orbits" data-doc>Details</a></td></tr><tr><td><code>satellites.pattern</code></td><td>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></td></tr><tr><td><code>maneuvers[ ]</code></td><td>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></td></tr><tr><td><code>ground_stations[ ]</code></td><td>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></td></tr></table></div>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Field</th><th>Meaning</th></tr><tr><td><code>parent</code></td><td>Required. <code>{"shape": "earth_default"}</code>, or <code>{"shape": "sphere_uniform", "radius_m", "density_kg_m3", "rotation": {...}}</code> for a uniform body. <a href="#config-reference--parent" data-doc>Details</a></td></tr><tr><td><code>earth_orientation.dut1_s</code></td><td>Optional, Earth only. UT1 minus UTC in seconds, -0.9 to 0.9. Default 0.</td></tr><tr><td><code>start_epoch</code></td><td>Required. <code>"YYYY-MM-DDThh:mm:ss.sss SCALE"</code>, SCALE one of UTC, TAI, TT, TDB, GPS.</td></tr><tr><td><code>duration</code> or <code>end_epoch</code></td><td>One of them. Seconds, or an ISO 8601 duration such as <code>"P1DT6H"</code>; or an end epoch in the start_epoch format.</td></tr><tr><td><code>integrator</code></td><td>Required. <code>{"type": "rk4", "time_step_s": 10}</code> (fixed step) or <code>{"type": "dop853", "rtol": 1e-10, "atol": 1e-6}</code> (adaptive; optional <code>max_step_s</code>, <code>initial_step_s</code>). <a href="#config-reference--integrator" data-doc>Details</a></td></tr><tr><td><code>output_step_s</code></td><td>Required. Spacing of rows in plan.csv, independent of the integration step.</td></tr><tr><td><code>force_model</code></td><td>Optional; gravity is always on. <code>"gravity_only"</code>, or an object with <code>drag</code>, <code>srp</code>, <code>third_body</code>, <code>atmosphere</code>, <code>space_weather</code>. <a href="#config-reference--force_model" data-doc>Details</a></td></tr><tr><td><code>satellites</code></td><td>Required. <code>count</code>, <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>, <code>names</code> or <code>name_prefix</code>, and <code>orbits</code> or <code>pattern</code>. <a href="#config-reference--satellites" data-doc>Details</a></td></tr><tr><td><code>satellites.orbits[ ]</code></td><td>One per satellite: <code>"keplerian"</code>, <code>"cartesian"</code> or <code>"tle"</code>, each able to override <code>mass_kg</code>, <code>cd</code>, <code>cr</code>, <code>area_m2</code>. <a href="#config-reference--orbits" data-doc>Details</a></td></tr><tr><td><code>satellites.pattern</code></td><td>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></td></tr><tr><td><code>maneuvers[ ]</code></td><td>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></td></tr><tr><td><code>ground_stations[ ]</code></td><td>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></td></tr><tr><td><code>phasing</code></td><td>Optional. Spreads a batch of satellites in one orbit plane into slots with drift-orbit burns, and reports the delta-v budget. <code>{"satellites", "slots", "assignment", "strategy", "max_days", "dv_cap_m_s", "slot_tolerance_m", "propulsion", "trade"}</code>. <a href="#config-reference--phasing" data-doc>Details</a></td></tr></table></div>
 <h3 id="config-reference--a-minimal-config">A minimal config</h3>
 <p>One satellite in a 500 km orbit around Earth for a day, with the fixed-step integrator:</p>
 <pre><code>{
@@ -7184,19 +8175,60 @@ a.doclink { font-size: 0.92em; }
     ]
   }
 }</code></pre>
+<h3 id="config-reference--phasing">phasing</h3>
+<p>Plans how a batch of satellites, released together on one orbit, spreads out into slots along that orbit. Each satellite lowers or raises its orbit briefly with a tangential burn, drifts relative to the others (a lower orbit is faster), and burns back when it reaches its slot. The planner runs when you press Run, before the propagation, and the run then flies the planned burns like any other burns. The same config always gives the same plan.</p>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Field</th><th>Type and limits</th><th>Notes</th></tr><tr><td><code>satellites</code></td><td><code>"all"</code> or a list of names</td><td>The satellites to phase, at least 2. Default <code>"all"</code>. A phased satellite cannot also have entries in <code>maneuvers</code>: the planner sets its burns.</td></tr><tr><td><code>slots</code></td><td>object</td><td><code>{"type": "even"}</code>: N slots 360/N degrees apart. <code>{"type": "explicit", "offsets_deg": [...]}</code>: one offset per phased satellite, 0 up to 360, all different. Either type takes <code>first_deg</code> (-360 to 360): where slot 0 sits, in degrees ahead of the reference satellite (below); default <code>"optimize"</code>, the ring rotation with the lowest total delta-v.</td></tr><tr><td><code>assignment</code></td><td><code>"min_total_dv"</code> or <code>"in_order"</code></td><td>Which satellite goes to which slot. <code>"min_total_dv"</code> (default) picks the lowest total delta-v; <code>"in_order"</code> sends the n-th listed satellite to slot n.</td></tr><tr><td><code>strategy</code></td><td><code>"lower"</code>, <code>"raise"</code> or <code>"either"</code></td><td>Lowering the orbit moves a satellite ahead; raising it makes it fall behind. <code>"either"</code> (default) takes the shorter way round for each satellite.</td></tr><tr><td><code>max_days</code></td><td>over 0, up to 365</td><td>The campaign length: every satellite is in its slot by then. The plan has the lowest delta-v that finishes in time. Must fit inside the run.</td></tr><tr><td><code>dv_cap_m_s</code></td><td>over 0</td><td>The delta-v allowed per satellite. Alone, the campaign is the shortest that keeps every satellite within it; with <code>max_days</code>, a plan that needs more is an error that says how much to raise either.</td></tr><tr><td><code>slot_tolerance_m</code></td><td>over 0</td><td>How close each satellite must end to its slot. Default 1000.</td></tr><tr><td><code>propulsion.isp_s</code></td><td>over 0</td><td>Specific impulse in seconds. With it, the budget reports propellant from the rocket equation, m (1 - exp(-dv / (g0 Isp))), taking the satellite's <code>mass_kg</code> as wet mass. The run keeps the mass constant: propellant is reported, not removed.</td></tr><tr><td><code>trade.max_days</code></td><td>1 to 20 lengths in days</td><td>Campaign lengths for the trade chart of total delta-v against campaign length. The analytic curve is always drawn; these lengths add fully planned points.</td></tr></table></div>
+<p>Give <code>max_days</code>, <code>dv_cap_m_s</code>, or both. Earth or a uniform sphere, with any force model and integrator.</p>
+<p><b>The reference and the slots.</b> The planner averages the batch's starting orbits into a virtual reference satellite, which is propagated with the run's force model but not flown. A slot is a copy of the reference on the same mean orbit, a fixed angle ahead of it. Slot error is how far along the orbit a satellite is from its slot (the in-plane angle times the orbit radius), the worst over the orbit after its last burn. A copy on the same mean orbit is needed because, with J2, two satellites on one slightly eccentric orbit swing by kilometres a revolution relative to each other. A satellite more than 0.5\xB0 out of the batch's mean plane gets a warning: phasing moves satellites along the plane, not across it.</p>
+<p><b>The burns.</b> A first guess comes from the drift-orbit relations: a change in orbit radius da changes the drift rate by -(3/2) n da / a, and costs about v da / a in total, so delta-v times drift time is (2/3) a times the phase change. The drift lasts a whole number of revolutions. The planner then refines each satellite in the run's force model by shooting, with three burns in the LVLH frame:</p>
+<p>1. an entry burn a quarter of an orbit after the start, along-track; 2. an exit burn, along-track with a small radial part; 3. a trim burn half an orbit after the exit, along-track and usually a few cm/s.</p>
+<p>The exit time and all three delta-v are adjusted until phase, drift and the once-per-orbit swing against the slot are zero, to within the tolerance. The trim is there because one tangential burn changes the orbit size and its eccentricity together: with drag or J2 the exit burn cannot match the entry burn exactly, and the difference would leave a swing. A satellite that is already in its slot may get small trim burns, or none.</p>
+<p><b>The plan cannot be made</b> when a satellite needs more than the cap, the campaign is too short for one drift orbit, a drift orbit would dip below 150 km (2% of the radius for a sphere), or the run ends before the campaign plus one orbit. Each error names the field and the nearest value that works.</p>
+<p>Four satellites released 0.1\xB0 apart at 550 km, spread evenly in three days, with a propellant budget and a trade chart:</p>
+<pre><code>{
+  "parent": { "shape": "earth_default" },
+  "start_epoch": "2026-11-10T06:30:00.000 UTC",
+  "duration": "P4D",
+  "integrator": { "type": "dop853", "rtol": 1e-10, "atol": 1e-6 },
+  "output_step_s": 60,
+  "satellites": {
+    "count": 4,
+    "mass_kg": 150,
+    "area_m2": 1,
+    "name_prefix": "BATCH",
+    "orbits": [
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0 },
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0.1 },
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0.2 },
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0.3 }
+    ]
+  },
+  "phasing": {
+    "satellites": "all",
+    "slots": { "type": "even", "first_deg": "optimize" },
+    "assignment": "min_total_dv",
+    "strategy": "either",
+    "max_days": 3,
+    "slot_tolerance_m": 1000,
+    "propulsion": { "isp_s": 220 },
+    "trade": { "max_days": [1, 2, 3] }
+  }
+}</code></pre>
 <h3 id="config-reference--warnings">Warnings</h3>
 <p>These do not stop a run:</p>
 <ul><li><b>Coarse step:</b> an RK4 step above 5% of an orbit's period.</li><li><b>High eccentricity:</b> e above 0.85 with RK4, where a small step is needed at periapsis.</li><li><b>Near-equatorial orbit:</b> inclination within 0.05\xB0 of the equator, where the ascending node and LTAN are undefined.</li><li><b>Space weather:</b> with NRLMSISE-00, when any part of the run uses CelesTrak's predictions or the defaults rather than measured values.</li><li><b>Pass times:</b> with ground stations, an <code>output_step_s</code> above 300 s, where pass times can be off by more than 0.3 s.</li><li><b>Short run:</b> with ground stations, a run under a day, where per-day pass statistics are noisy.</li></ul>
 <h3 id="config-reference--plancsv-reference">plan.csv reference</h3>
 <p>Every run writes <code>plan.csv</code>: comment lines starting with <code>#</code>, a column header, then one row per satellite per output time. The app can open a saved <code>plan.csv</code> again ("Open plan.csv"), and reruns its config from the <code># config:</code> line.</p>
 <h4 id="config-reference--header-lines">Header lines</h4>
-<div class="doc-tablewrap"><table class="doc-table"><tr><th>Line</th><th>Content</th></tr><tr><td><code># sim_version:</code></td><td>The simulator version that wrote the file.</td></tr><tr><td><code># inertial_frame:</code></td><td><code>GCRF (ICRF axes)</code> for Earth; <code>ICRF axes</code> for a sphere. The centre is the parent's centre of mass.</td></tr><tr><td><code># body_fixed_frame:</code></td><td>How the body-fixed frame is defined (for Earth: ITRF via IAU 2006/2000B and the Earth rotation angle, no polar motion).</td></tr><tr><td><code># integrator:</code></td><td><code>rk4; time_step_s=...</code>, or <code>dop853; rtol=...; atol=...; accepted_steps; rejected_steps; shadow_events; step_s_min; step_s_max</code>.</td></tr><tr><td><code># force_model:</code></td><td>Every force in use, with its model (atmosphere, space-weather source, shadow, ephemerides).</td></tr><tr><td><code># parent_pole_ra_deg:</code>, <code># parent_pole_dec_deg:</code></td><td>The parent's pole at the start epoch.</td></tr><tr><td><code># data_file:</code></td><td>One line per data set used: <code>name; version; crc32; source</code>. Always the leap-second table and the built-in models; also the NRLMSISE-00 coefficients, the space-weather table and the Moon series when those are used.</td></tr><tr><td><code># config:</code></td><td>The full config, as one line of JSON.</td></tr><tr><td><code># column:</code></td><td>Name, unit and frame of each column.</td></tr><tr><td><code># report:</code></td><td>One line per satellite; keys below.</td></tr><tr><td><code># gs_report:</code></td><td>With ground stations: one line per satellite and station; keys below.</td></tr><tr><td><code># impact:</code></td><td>One line per satellite that hit the surface or re-entered; keys below.</td></tr></table></div>
+<div class="doc-tablewrap"><table class="doc-table"><tr><th>Line</th><th>Content</th></tr><tr><td><code># sim_version:</code></td><td>The simulator version that wrote the file.</td></tr><tr><td><code># inertial_frame:</code></td><td><code>GCRF (ICRF axes)</code> for Earth; <code>ICRF axes</code> for a sphere. The centre is the parent's centre of mass.</td></tr><tr><td><code># body_fixed_frame:</code></td><td>How the body-fixed frame is defined (for Earth: ITRF via IAU 2006/2000B and the Earth rotation angle, no polar motion).</td></tr><tr><td><code># integrator:</code></td><td><code>rk4; time_step_s=...</code>, or <code>dop853; rtol=...; atol=...; accepted_steps; rejected_steps; shadow_events; step_s_min; step_s_max</code>.</td></tr><tr><td><code># force_model:</code></td><td>Every force in use, with its model (atmosphere, space-weather source, shadow, ephemerides).</td></tr><tr><td><code># parent_pole_ra_deg:</code>, <code># parent_pole_dec_deg:</code></td><td>The parent's pole at the start epoch.</td></tr><tr><td><code># data_file:</code></td><td>One line per data set used: <code>name; version; crc32; source</code>. Always the leap-second table and the built-in models; also the NRLMSISE-00 coefficients, the space-weather table and the Moon series when those are used.</td></tr><tr><td><code># config:</code></td><td>The full config, as one line of JSON.</td></tr><tr><td><code># column:</code></td><td>Name, unit and frame of each column.</td></tr><tr><td><code># report:</code></td><td>One line per satellite; keys below.</td></tr><tr><td><code># gs_report:</code></td><td>With ground stations: one line per satellite and station; keys below.</td></tr><tr><td><code># phasing:</code></td><td>With phasing: the reference orbit, the ring rotation and the batch totals; keys below.</td></tr><tr><td><code># phasing_report:</code></td><td>With phasing: one line per phased satellite, with its burns; keys below.</td></tr><tr><td><code># phasing_trade:</code></td><td>With <code>phasing.trade</code>: one line per campaign length; keys below.</td></tr><tr><td><code># phasing_warning:</code></td><td>With phasing: one line per planner warning, such as a satellite out of the mean plane or a slot error above the tolerance.</td></tr><tr><td><code># impact:</code></td><td>One line per satellite that hit the surface or re-entered; keys below.</td></tr></table></div>
 <h4 id="config-reference--columns">Columns</h4>
 <div class="doc-tablewrap"><table class="doc-table"><tr><th>Column</th><th>Unit</th><th>Meaning</th></tr><tr><td><code>sat_name</code></td><td></td><td>Satellite name.</td></tr><tr><td><code>epoch_utc</code></td><td>ISO 8601, UTC</td><td>Time of the row.</td></tr><tr><td><code>t_s</code></td><td>s</td><td>Seconds since the start epoch.</td></tr><tr><td><code>x_m</code>, <code>y_m</code>, <code>z_m</code></td><td>m</td><td>Position in the inertial frame.</td></tr><tr><td><code>vx_m_s</code>, <code>vy_m_s</code>, <code>vz_m_s</code></td><td>m/s</td><td>Velocity in the inertial frame.</td></tr><tr><td><code>parent_rot_deg</code></td><td>deg</td><td>Prime meridian angle W of the parent: how far it has turned about its pole.</td></tr><tr><td><code>in_shadow</code></td><td></td><td>1 in Earth's cylindrical shadow, 0 sunlit, blank when no Sun is modelled (sphere parents).</td></tr></table></div>
 <p>A satellite that hits the surface or re-enters has no rows after that time.</p>
 <h4 id="config-reference--report-keys">Report keys</h4>
 <div class="doc-tablewrap"><table class="doc-table"><tr><th>Key</th><th>Meaning</th></tr><tr><td><code>energy_rel_drift</code></td><td>Largest relative change in orbital energy over the run, after removing the work of drag, SRP and Sun and Moon gravity and the energy of burns: numerical error alone.</td></tr><tr><td><code>jacobi_rel_drift</code></td><td>The same for the Jacobi integral (sphere parents).</td></tr><tr><td><code>period_s</code>, <code>perigee_alt_m</code>, <code>apogee_alt_m</code></td><td>Of the osculating orbit at the start epoch; altitudes above the equatorial radius.</td></tr><tr><td><code>drag_work_j_per_kg</code></td><td>Work done by drag, when drag is the only extra force.</td></tr><tr><td><code>nongrav_work_j_per_kg</code></td><td>Work done by drag and SRP, when SRP is on (without Sun and Moon gravity).</td></tr><tr><td><code>perturbation_work_j_per_kg</code></td><td>Work done by all extra forces, when Sun and Moon gravity is on.</td></tr><tr><td><code>burns</code>, <code>dv_total_m_s</code></td><td>Number of burns and their total delta-v.</td></tr><tr><td><code>ltan_start</code>, <code>ltan_end</code>, <code>ltan_drift_min_per_day</code></td><td>LTAN at the start and end, and its drift rate (Earth).</td></tr></table></div>
 <p>With ground stations, each <code># report:</code> line also has the statistics for the satellite with any station: <code>gs_passes</code>, <code>gs_passes_per_day</code>, <code>gs_contact_s_per_day</code>, <code>gs_mean_gap_s</code>, <code>gs_max_gap_s</code>. Each <code># gs_report:</code> line has <code>sat</code>, <code>station</code>, <code>passes</code>, <code>passes_per_day</code>, <code>contact_s_per_day</code>, <code>mean_pass_s</code>, <code>mean_gap_s</code>, <code>max_gap_s</code> and <code>max_elev_deg</code>, with <code>n/a</code> where there is nothing to report (no passes, or fewer than two). The statistics are defined under <a href="#config-reference--ground_stations" data-doc>ground_stations</a>.</p>
+<p>The <code># phasing:</code> line has <code>ring_deg</code> (where slot 0 sits, degrees ahead of the reference), <code>reference_a_m</code>, <code>reference_e</code>, <code>reference_i_deg</code> (the reference's mean starting orbit), <code>period_s</code> (its measured mean period, node to node), <code>node_rate_deg_per_day</code>, <code>slot_tolerance_m</code>, <code>isp_s</code>, <code>total_dv_m_s</code>, <code>total_propellant_kg</code>, <code>campaign_s</code> (when the last satellite reaches its slot), <code>worst_slot_error_m</code>, and <code>trade_k_m</code> and <code>trade_t0_s</code>, which give the analytic trade curve: total delta-v = <code>trade_k_m</code> / (t - <code>trade_t0_s</code>) for a campaign of t seconds.</p>
+<p>Each <code># phasing_report:</code> line has <code>sat</code>, <code>slot</code> (1 to N), <code>slot_deg</code>, <code>phase_change_deg</code> (positive is ahead), <code>delta_a_m</code> (the drift orbit's change in semi-major axis), <code>burn_kind</code> (<code>entry exit trim</code>), <code>burn_t_s</code> and <code>burn_dv_lvlh_m_s</code> (one radial/along-track/cross-track triple per burn, space-separated, written in full so a loaded file can be frozen into the same burns), <code>dv_total_m_s</code>, <code>propellant_kg</code>, <code>time_to_slot_s</code> (the last burn), <code>slot_error_m</code> (from the run's own rows, the worst over the orbit after the last burn), <code>drift_m_per_day</code> (the drift left over the two orbits after it), <code>converged</code> (<code>yes</code> or <code>no</code>) and <code>iterations</code>. Each <code># phasing_trade:</code> line has <code>days</code>, <code>analytic_dv_m_s</code> and <code>refined_dv_m_s</code>, with <code>n/a</code> when no plan fits that length.</p>
 <p>Impact lines have <code>sat</code>, <code>kind</code> (<code>reentry</code> with drag, <code>impact</code> without), <code>epoch_utc</code>, <code>t_s</code>, <code>body_fixed_m</code> (x y z), <code>lat_deg</code> and <code>lon_deg</code>.</p>
 </section>
 <hr>
@@ -7237,7 +8269,7 @@ a.doclink { font-size: 0.92em; }
     if (t && docDiv.contains(t)) t.scrollIntoView({ block: "start" });
     else docDiv.scrollTop = 0;
   }
-  function init7() {
+  function init8() {
     docDiv = $("docs");
     if (!docDiv) return;
     docDiv.innerHTML = DOC_HTML;
@@ -7253,11 +8285,11 @@ a.doclink { font-size: 0.92em; }
   function telemetry() {
     var o = V.sats[V.selected], P = V.plan.parent;
     stateAt(o.s, Math.min(V.simT, o.impact));
-    var k = S.stateToKep(P.mu, st), M = S.bodyMatrix(V.plan.poleRa, V.plan.poleDec, rotAt(V.simT)), rb = S.mvec(M, [st[0], st[1], st[2]]), g = S.geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening);
+    var k = S.stateToKep(P.mu, st), M = S.bodyMatrix(V.plan.poleRa, V.plan.poleDec, rotAt(V.simT)), rb = S.mvec(M, [st[0], st[1], st[2]]), g2 = S.geodetic(rb[0], rb[1], rb[2], P.radius, P.flattening);
     var rowsT = [
-      ["altitude", fmtLen(g.h)],
+      ["altitude", fmtLen(g2.h)],
       ["speed", fmtSpeed(Math.hypot(st[3], st[4], st[5]))],
-      ["lat / lon", (g.lat * R2D2).toFixed(2) + "\xB0 / " + (g.lon * R2D2).toFixed(2) + "\xB0"],
+      ["lat / lon", (g2.lat * R2D2).toFixed(2) + "\xB0 / " + (g2.lon * R2D2).toFixed(2) + "\xB0"],
       ["a", fmtLen(k.a)],
       ["e", k.e.toFixed(5)],
       ["i", (k.i * R2D2).toFixed(3) + "\xB0"]
@@ -7273,7 +8305,7 @@ a.doclink { font-size: 0.92em; }
       if (V.plan.srp && o.s.satCfg && o.s.satCfg.cr) {
         rowsT.push(["solar Cr", getCr(o.s.satCfg.cr, Math.min(V.simT, o.impact)).toFixed(3)]);
       }
-      var tNow = V.plan.tt0 + Math.min(V.simT, o.impact), rhoNow = V.plan.atmosphere === "nrlmsise00" ? S.msisDensity(tNow, g.lat, g.lon, g.h, V.plan.spaceWeather) : S.atmosphereDensity(g.h);
+      var tNow = V.plan.tt0 + Math.min(V.simT, o.impact), rhoNow = V.plan.atmosphere === "nrlmsise00" ? S.msisDensity(tNow, g2.lat, g2.lon, g2.h, V.plan.spaceWeather) : S.atmosphereDensity(g2.h);
       rowsT.push([V.plan.atmosphere === "nrlmsise00" ? "air density (MSIS)" : "air density", rhoNow.toExponential(2) + " kg/m\xB3"]);
       var B2 = S.magneticField(rb);
       rowsT.push(["|B| dipole", (Math.hypot(B2[0], B2[1], B2[2]) * 1e9).toFixed(0) + " nT"]);
@@ -7397,7 +8429,7 @@ a.doclink { font-size: 0.92em; }
     }
   }
   var sv = "globe";
-  function init8() {
+  function init9() {
     Array.prototype.forEach.call(document.querySelectorAll(".tabs [role=tab]"), function(b) {
       b.addEventListener("click", function() {
         setView(b.dataset.v);
@@ -7423,16 +8455,16 @@ a.doclink { font-size: 0.92em; }
   // src/viewer/index.js
   var SPEEDS = [1, 10, 60, 300, 1e3, 3e3, 1e4];
   function makeViewer() {
-    init2();
-    init7();
-    init5();
     init3();
-    init4();
-    init6();
     init8();
+    init6();
+    init4();
+    init5();
+    init7();
+    init9();
     return api;
   }
-  function init9() {
+  function init10() {
     SPEEDS.forEach(function(s) {
       var o = el("option", s + "\xD7");
       o.value = s;
@@ -7446,7 +8478,7 @@ a.doclink { font-size: 0.92em; }
     $("newCfg").click();
     runSim();
   }
-  function init10() {
+  function init11() {
     viewer = makeViewer();
     window.OrbitalSim = { core: S, viewer, run: runSim, csv: function() {
       return lastCsv;
@@ -7481,6 +8513,13 @@ a.doclink { font-size: 0.92em; }
       ul.appendChild(el("li", m));
     });
     ul.hidden = !list || !list.length;
+  }
+  function addWarnings(list) {
+    var ul = $("warnings");
+    list.forEach(function(m) {
+      ul.appendChild(el("li", m));
+    });
+    ul.hidden = !ul.children.length;
   }
   function fail(e) {
     showErrors(e && e.errors ? e.errors : [String(e && e.message || e)]);
@@ -7539,9 +8578,11 @@ a.doclink { font-size: 0.92em; }
     lastCsv = csv;
     $("saveCsv").disabled = false;
     renderReport(plan, note || "Loaded plan.csv. ");
+    renderBudget(plan);
+    if (plan.phasing && plan.phasing.warnings.length) addWarnings(plan.phasing.warnings);
     viewer.setPlan(plan);
   }
-  function init11() {
+  function init12() {
     $("run").addEventListener("click", runSim);
     $("saveCfg").addEventListener("click", function() {
       download("config.json", $("config").value, "application/json");
@@ -7565,6 +8606,7 @@ a.doclink { font-size: 0.92em; }
     $("fileCsv").addEventListener("change", function() {
       readFile(this, function(t) {
         showErrors(null);
+        showWarnings(null);
         loadPlan(t);
         if (lastCsv === t) $("config").value = JSON.stringify(S.parsePlanCsv(t).meta.config, null, 2);
         renderForm();
@@ -7612,6 +8654,37 @@ a.doclink { font-size: 0.92em; }
       obj[key] = opt.int ? Math.round(x) : +(x * sc).toPrecision(15);
       i.value = show(obj[key], sc);
       commit(opt.rerender);
+    });
+    return i;
+  }
+  function isObj(x) {
+    return x !== null && typeof x === "object" && !Array.isArray(x);
+  }
+  function optNum(obj, key, w, after) {
+    var i = mk("input", { type: "text", inputMode: "decimal", value: typeof obj[key] === "number" ? String(obj[key]) : "" });
+    if (w) i.style.width = w + "px";
+    i.addEventListener("change", function() {
+      var x = parseFloat(i.value);
+      if (i.value.trim() === "" || !isFinite(x)) delete obj[key];
+      else obj[key] = x;
+      i.value = typeof obj[key] === "number" ? String(obj[key]) : "";
+      if (after) after(obj);
+      commit();
+    });
+    return i;
+  }
+  function listIn(obj, key, w, after) {
+    var i = mk("input", { type: "text", value: Array.isArray(obj[key]) ? obj[key].join(", ") : "" });
+    if (w) i.style.width = w + "px";
+    i.addEventListener("change", function() {
+      var v = i.value.trim();
+      if (!v) delete obj[key];
+      else obj[key] = v.split(",").map(function(q) {
+        var x = parseFloat(q);
+        return isFinite(x) ? x : q.trim();
+      });
+      if (after) after(obj);
+      commit();
     });
     return i;
   }
@@ -7787,20 +8860,20 @@ a.doclink { font-size: 0.92em; }
         secs = S.parseDuration(c.duration, "duration");
       } catch (e) {
       }
-      var unit = !isFinite(secs) ? 3600 : secs % 86400 === 0 ? 86400 : secs % 3600 === 0 ? 3600 : secs % 60 === 0 ? 60 : 1, dv = mk("input", { type: "text", inputMode: "decimal", value: isFinite(secs) ? String(+(secs / unit).toPrecision(12)) : "" });
+      var unit2 = !isFinite(secs) ? 3600 : secs % 86400 === 0 ? 86400 : secs % 3600 === 0 ? 3600 : secs % 60 === 0 ? 60 : 1, dv = mk("input", { type: "text", inputMode: "decimal", value: isFinite(secs) ? String(+(secs / unit2).toPrecision(12)) : "" });
       dv.style.width = "70px";
       var setDur = function() {
         var x = parseFloat(dv.value);
         if (isFinite(x) && x > 0) {
-          c.duration = +(x * unit).toPrecision(15);
+          c.duration = +(x * unit2).toPrecision(15);
           commit();
         }
       };
       dv.addEventListener("change", setDur);
       kids.push(row([
         lab("Duration", dv),
-        lab("Unit", selIn([[86400, "days"], [3600, "hours"], [60, "minutes"], [1, "seconds"]], unit, function(v) {
-          unit = +v;
+        lab("Unit", selIn([[86400, "days"], [3600, "hours"], [60, "minutes"], [1, "seconds"]], unit2, function(v) {
+          unit2 = +v;
           setDur();
         })),
         lab("Output step (s)", numIn(c, "output_step_s", { w: 70 }))
@@ -8048,18 +9121,18 @@ a.doclink { font-size: 0.92em; }
         gt.appendChild(mk("thead", {}, [gh]));
         var gb = mk("tbody");
         gt.appendChild(gb);
-        gsl.forEach(function(g, j) {
+        gsl.forEach(function(g2, j) {
           var tr = mk("tr"), td = function(k) {
             tr.appendChild(mk("td", {}, [k]));
           };
-          td(txtIn(String(g.name === void 0 ? "" : g.name), function(v) {
-            g.name = v;
+          td(txtIn(String(g2.name === void 0 ? "" : g2.name), function(v) {
+            g2.name = v;
             commit();
           }, 90));
-          td(numIn(g, "lat_deg", { w: 62 }));
-          td(numIn(g, "lon_deg", { w: 62 }));
-          td(numIn(g, "alt_m", { w: 56, def: 0 }));
-          td(numIn(g, "min_elevation_deg", { w: 46, def: 10 }));
+          td(numIn(g2, "lat_deg", { w: 62 }));
+          td(numIn(g2, "lon_deg", { w: 62 }));
+          td(numIn(g2, "alt_m", { w: 56, def: 0 }));
+          td(numIn(g2, "min_elevation_deg", { w: 46, def: 10 }));
           td(btn("\xD7", function() {
             gsl.splice(j, 1);
             if (!gsl.length) delete c.ground_stations;
@@ -8075,14 +9148,80 @@ a.doclink { font-size: 0.92em; }
         var n = c.ground_stations.length + 1, nm;
         do {
           nm = "GS-" + n++;
-        } while (c.ground_stations.some(function(g) {
-          return g.name === nm;
+        } while (c.ground_stations.some(function(g2) {
+          return g2.name === nm;
         }));
         c.ground_stations.push({ name: nm, lat_deg: 0, lon_deg: 0, alt_m: 0, min_elevation_deg: 10 });
         commit(true);
       })]));
       formRoot.appendChild(grp("Ground stations", kids, "<b>Ground Stations Advice</b><br>\u2022 <b>Latitude / Longitude</b>: geodetic degrees, east positive.<br>\u2022 <b>Altitude</b>: metres above the WGS84 ellipsoid.<br>\u2022 <b>Min elevation</b>: a pass is the time the satellite is at or above this angle over the horizon (default 10\xB0).<br><br>Passes are listed under the run report, drawn on the <b>Passes</b> tab and the map, and summarised in plan.csv. Use output steps of 300 s or less for pass times good to 0.1 s."));
     }
+    kids = [];
+    if (isObj(c.phasing)) {
+      var ph = c.phasing, sl = isObj(ph.slots) ? ph.slots : ph.slots = { type: "even" };
+      kids.push(row([lab("Satellites", txtIn(Array.isArray(ph.satellites) ? ph.satellites.join(", ") : "all", function(v) {
+        if (!v || v.toLowerCase() === "all") ph.satellites = "all";
+        else ph.satellites = v.split(",").map(function(q) {
+          return q.trim();
+        }).filter(Boolean);
+        commit();
+      }, 200))]));
+      kids.push(row([
+        lab("Slots", selIn([["even", "Evenly spaced"], ["explicit", "At given offsets"]], sl.type === "explicit" ? "explicit" : "even", function(v) {
+          sl.type = v;
+          if (v === "explicit") {
+            var n = Array.isArray(ph.satellites) ? ph.satellites.length : satNames(c).length;
+            if (!Array.isArray(sl.offsets_deg)) sl.offsets_deg = Array.from({ length: n }, function(_, k) {
+              return +(360 * k / n).toFixed(6);
+            });
+          } else delete sl.offsets_deg;
+          commit(true);
+        })),
+        sl.type === "explicit" ? lab("Offsets (\xB0)", listIn(sl, "offsets_deg", 170)) : null,
+        lab("First slot (\xB0)", txtIn(typeof sl.first_deg === "number" ? String(sl.first_deg) : "", function(v) {
+          var x = parseFloat(v);
+          if (v === "" || v === "optimize" || !isFinite(x)) delete sl.first_deg;
+          else sl.first_deg = x;
+          commit(true);
+        }, 70))
+      ]));
+      kids.push(row([
+        lab("Assignment", selIn([["min_total_dv", "Lowest total \u0394v"], ["in_order", "In listed order"]], ph.assignment || "min_total_dv", function(v) {
+          ph.assignment = v;
+          commit();
+        })),
+        lab("Strategy", selIn([["either", "Lower or raise"], ["lower", "Lower (move ahead)"], ["raise", "Raise (fall back)"]], ph.strategy || "either", function(v) {
+          ph.strategy = v;
+          commit();
+        }))
+      ]));
+      kids.push(row([lab("Max days", optNum(ph, "max_days", 60)), lab("\u0394v cap (m/s)", optNum(ph, "dv_cap_m_s", 60)), lab("Tolerance (m)", numIn(ph, "slot_tolerance_m", { def: 1e3, w: 60 }))]));
+      var pr = isObj(ph.propulsion) ? ph.propulsion : {};
+      kids.push(row([
+        lab("Isp (s)", optNum(pr, "isp_s", 60, function() {
+          if (pr.isp_s === void 0) delete ph.propulsion;
+          else ph.propulsion = pr;
+        })),
+        lab("Trade lengths (days)", listIn(isObj(ph.trade) ? ph.trade : {}, "max_days", 150, function(o) {
+          if (o.max_days === void 0) delete ph.trade;
+          else ph.trade = o;
+        }))
+      ]));
+      kids.push(row([btn("Remove phasing", function() {
+        delete c.phasing;
+        commit(true);
+      })]));
+    } else kids.push(row([btn("Add phasing", function() {
+      var dur = 0;
+      try {
+        dur = S.normalizeConfig(c).duration;
+      } catch (e) {
+        dur = 0;
+      }
+      c.phasing = { satellites: "all", slots: { type: "even" }, max_days: dur ? Math.max(0.5, Math.floor(dur / 86400 * 0.8 * 2) / 2) : 5, propulsion: { isp_s: 220 } };
+      commit(true);
+    })]));
+    formRoot.appendChild(grp("Phasing into slots", kids, "<b>Phasing Advice</b><br>Spreads satellites released together on one orbit into slots along it. Each lowers or raises its orbit briefly, drifts, and burns back; the planner sets the burns when you press Run.<br>\u2022 <b>Slots</b>: evenly spaced, or at offsets in degrees (one per satellite). First slot: blank to let the planner rotate the ring for the lowest \u0394v.<br>\u2022 <b>Strategy</b>: lowering moves a satellite ahead, raising makes it fall back.<br>\u2022 <b>Max days / \u0394v cap</b>: give one or both. With a cap alone the campaign is the shortest that fits.<br>\u2022 <b>Isp</b>: for the propellant column (mass stays constant in the run).<br>\u2022 <b>Trade lengths</b>: campaign lengths, comma-separated, planned for the trade chart.<br>The budget is under the run report; <b>Freeze into maneuvers</b> there writes the burns into the config."));
     var mans = Array.isArray(c.maneuvers) ? c.maneuvers : [], nm2 = satNames(c);
     kids = [];
     if (mans.length) {
@@ -8186,7 +9325,7 @@ a.doclink { font-size: 0.92em; }
     ta.focus();
   }
   var formTimer = 0;
-  function init12() {
+  function init13() {
     formRoot = $("form");
     $("config").addEventListener("input", function() {
       clearTimeout(formTimer);
@@ -8200,7 +9339,7 @@ a.doclink { font-size: 0.92em; }
     $("config").value = JSON.stringify(PRESETS[i][1](), null, 2);
     renderForm();
   }
-  function init13() {
+  function init14() {
     defaultOpt = el("option", "New Trial");
     defaultOpt.value = "";
     $("preset").appendChild(defaultOpt);
@@ -8224,7 +9363,7 @@ a.doclink { font-size: 0.92em; }
   }
 
   // src/app/infotip.js
-  function init14() {
+  function init15() {
     (function initInfotip() {
       var tip = document.createElement("div");
       tip.id = "win98-infotip";
@@ -8277,12 +9416,13 @@ a.doclink { font-size: 0.92em; }
     });
   }
   init();
-  init13();
-  init11();
-  init12();
-  init9();
   init14();
+  init12();
+  init13();
+  init2();
   init10();
+  init15();
+  init11();
 })();
 </script>
 </body>
