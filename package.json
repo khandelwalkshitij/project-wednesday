@@ -1,6 +1,6 @@
 {
   "name": "project-wednesday",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Browser orbital simulator: RK4 or adaptive DOP853 propagation with J2-J4, drag (exponential or NRLMSISE-00), SRP, Sun and Moon gravity, burns, SGP4 TLE import, 3D globe, Mercator ground tracks and drift charts.",
   "type": "module",
   "license": "MIT",
