@@ -283,7 +283,8 @@ export function* planPhasing(c, simulateFn) {
   var K = (2 / 3) * aR * ar.dth.reduce(function (s, d) { return s + Math.abs(d); }, 0), trade = [];
   if (cfg.trade) for (var m = 0; m < cfg.trade.length; m++) {
     var D = cfg.trade[m], gl = guessAll(D * 86400), ok = gl.every(function (g) { return g; }), tot = null;
-    if (ok) { tot = 0; for (q = 0; q < N; q++) { var rf = refine(q, gl[q]); tot += dvSum(rf.x); work++; yield 0.98 * work / totalWork; } }
+    if (cfg.maxDays !== null && Math.abs(D - cfg.maxDays) < 1e-9) { tot = 0; for (q = 0; q < N; q++) tot += dvSum(refined[q].x); work += N; }    // the run's own plan
+    else if (ok) { tot = 0; for (q = 0; q < N; q++) { var rf = refine(q, gl[q]); tot += dvSum(rf.x); work++; yield 0.98 * work / totalWork; } }
     else work += N;
     trade.push({ days: D, analytic: K / (D * 86400 - t1 - 3 * T / 4), refined: tot });
   }
