@@ -48,6 +48,7 @@
           <dt><code>satellites.pattern</code></dt><dd>Instead of <code>orbits</code>: a Walker constellation or a train. <a href="#config-reference--pattern" data-doc>Details</a></dd>
           <dt><code>maneuvers[ ]</code></dt><dd>Optional impulsive burns: <code>{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}</code>. <a href="#config-reference--maneuvers" data-doc>Details</a></dd>
           <dt><code>ground_stations[ ]</code></dt><dd>Optional, Earth only, up to 50. <code>{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}</code>. Finds every pass of every satellite and reports pass statistics. <a href="#config-reference--ground_stations" data-doc>Details</a></dd>
+          <dt><code>phasing</code></dt><dd>Optional. Spreads a batch of satellites in one orbit plane into slots with drift-orbit burns, and reports the delta-v budget. <code>{"satellites", "slots", "assignment", "strategy", "max_days", "dv_cap_m_s", "slot_tolerance_m", "propulsion", "trade"}</code>. <a href="#config-reference--phasing" data-doc>Details</a></dd>
           <dt>More</dt><dd>Every field, with examples, and the plan.csv format: <a href="#config-reference" data-doc>Documentation tab, Config reference</a>.</dd>
           <!-- config-fields:end -->
         </dl>

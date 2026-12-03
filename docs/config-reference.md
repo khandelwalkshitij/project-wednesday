@@ -20,6 +20,7 @@ Before a run, the whole config is checked and every problem is listed by field n
 | `satellites.pattern` | Instead of `orbits`: a Walker constellation or a train. [Details](#pattern) |
 | `maneuvers[ ]` | Optional impulsive burns: `{"sat", "t_s" or "epoch", "dv_m_s": [a, b, c], "frame": "lvlh" or "inertial"}`. [Details](#maneuvers) |
 | `ground_stations[ ]` | Optional, Earth only, up to 50. `{"name", "lat_deg", "lon_deg", "alt_m", "min_elevation_deg"}`. Finds every pass of every satellite and reports pass statistics. [Details](#ground_stations) |
+| `phasing` | Optional. Spreads a batch of satellites in one orbit plane into slots with drift-orbit burns, and reports the delta-v budget. `{"satellites", "slots", "assignment", "strategy", "max_days", "dv_cap_m_s", "slot_tolerance_m", "propulsion", "trade"}`. [Details](#phasing) |
 
 ## A minimal config
 
@@ -398,6 +399,70 @@ A sun-synchronous and a mid-inclination satellite, watched by a mid-latitude and
       { "type": "keplerian", "a_m": 6878137, "e": 0.001, "i_deg": 51.6, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0 },
       { "type": "keplerian", "a_m": 7078137, "e": 0.001, "i_deg": 97.6, "raan_deg": 80, "argp_deg": 0, "ta_deg": 0 }
     ]
+  }
+}
+```
+
+## phasing
+
+Plans how a batch of satellites, released together on one orbit, spreads out into slots along that orbit. Each satellite lowers or raises its orbit briefly with a tangential burn, drifts relative to the others (a lower orbit is faster), and burns back when it reaches its slot. The planner runs when you press Run, before the propagation, and the run then flies the planned burns like any other burns. The same config always gives the same plan.
+
+| Field | Type and limits | Notes |
+|---|---|---|
+| `satellites` | `"all"` or a list of names | The satellites to phase, at least 2. Default `"all"`. A phased satellite cannot also have entries in `maneuvers`: the planner sets its burns. |
+| `slots` | object | `{"type": "even"}`: N slots 360/N degrees apart. `{"type": "explicit", "offsets_deg": [...]}`: one offset per phased satellite, 0 up to 360, all different. Either type takes `first_deg` (-360 to 360): where slot 0 sits, in degrees ahead of the reference satellite (below); default `"optimize"`, the ring rotation with the lowest total delta-v. |
+| `assignment` | `"min_total_dv"` or `"in_order"` | Which satellite goes to which slot. `"min_total_dv"` (default) picks the lowest total delta-v; `"in_order"` sends the n-th listed satellite to slot n. |
+| `strategy` | `"lower"`, `"raise"` or `"either"` | Lowering the orbit moves a satellite ahead; raising it makes it fall behind. `"either"` (default) takes the shorter way round for each satellite. |
+| `max_days` | over 0, up to 365 | The campaign length: every satellite is in its slot by then. The plan has the lowest delta-v that finishes in time. Must fit inside the run. |
+| `dv_cap_m_s` | over 0 | The delta-v allowed per satellite. Alone, the campaign is the shortest that keeps every satellite within it; with `max_days`, a plan that needs more is an error that says how much to raise either. |
+| `slot_tolerance_m` | over 0 | How close each satellite must end to its slot. Default 1000. |
+| `propulsion.isp_s` | over 0 | Specific impulse in seconds. With it, the budget reports propellant from the rocket equation, m (1 - exp(-dv / (g0 Isp))), taking the satellite's `mass_kg` as wet mass. The run keeps the mass constant: propellant is reported, not removed. |
+| `trade.max_days` | 1 to 20 lengths in days | Campaign lengths for the trade chart of total delta-v against campaign length. The analytic curve is always drawn; these lengths add fully planned points. |
+
+Give `max_days`, `dv_cap_m_s`, or both. Earth or a uniform sphere, with any force model and integrator.
+
+**The reference and the slots.** The planner averages the batch's starting orbits into a virtual reference satellite, which is propagated with the run's force model but not flown. A slot is a copy of the reference on the same mean orbit, a fixed angle ahead of it. Slot error is how far along the orbit a satellite is from its slot (the in-plane angle times the orbit radius), the worst over the orbit after its last burn. A copy on the same mean orbit is needed because, with J2, two satellites on one slightly eccentric orbit swing by kilometres a revolution relative to each other. A satellite more than 0.5° out of the batch's mean plane gets a warning: phasing moves satellites along the plane, not across it.
+
+**The burns.** A first guess comes from the drift-orbit relations: a change in orbit radius da changes the drift rate by -(3/2) n da / a, and costs about v da / a in total, so delta-v times drift time is (2/3) a times the phase change. The drift lasts a whole number of revolutions. The planner then refines each satellite in the run's force model by shooting, with three burns in the LVLH frame:
+
+1. an entry burn a quarter of an orbit after the start, along-track;
+2. an exit burn, along-track with a small radial part;
+3. a trim burn half an orbit after the exit, along-track and usually a few cm/s.
+
+The exit time and all three delta-v are adjusted until phase, drift and the once-per-orbit swing against the slot are zero, to within the tolerance. The trim is there because one tangential burn changes the orbit size and its eccentricity together: with drag or J2 the exit burn cannot match the entry burn exactly, and the difference would leave a swing. A satellite that is already in its slot may get small trim burns, or none.
+
+**The plan cannot be made** when a satellite needs more than the cap, the campaign is too short for one drift orbit, a drift orbit would dip below 150 km (2% of the radius for a sphere), or the run ends before the campaign plus one orbit. Each error names the field and the nearest value that works.
+
+Four satellites released 0.1° apart at 550 km, spread evenly in three days, with a propellant budget and a trade chart:
+
+```json
+{
+  "parent": { "shape": "earth_default" },
+  "start_epoch": "2026-11-10T06:30:00.000 UTC",
+  "duration": "P4D",
+  "integrator": { "type": "dop853", "rtol": 1e-10, "atol": 1e-6 },
+  "output_step_s": 60,
+  "satellites": {
+    "count": 4,
+    "mass_kg": 150,
+    "area_m2": 1,
+    "name_prefix": "BATCH",
+    "orbits": [
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0 },
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0.1 },
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0.2 },
+      { "type": "keplerian", "a_m": 6928137, "e": 0.0005, "i_deg": 53, "raan_deg": 10, "argp_deg": 0, "ta_deg": 0.3 }
+    ]
+  },
+  "phasing": {
+    "satellites": "all",
+    "slots": { "type": "even", "first_deg": "optimize" },
+    "assignment": "min_total_dv",
+    "strategy": "either",
+    "max_days": 3,
+    "slot_tolerance_m": 1000,
+    "propulsion": { "isp_s": 220 },
+    "trade": { "max_days": [1, 2, 3] }
   }
 }
 ```
