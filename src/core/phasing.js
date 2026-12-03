@@ -300,7 +300,7 @@ export function* planPhasing(c, simulateFn) {
       timeToSlot: dv > 0 ? b[b.length - 1].t : 0, tEval: lastBurn(x), plannedError: rf.worst, slotError: null, driftPerDay: null, converged: rf.converged, iterations: rf.iterations, ang: ar.phi + offs[ar.slotOf[q2]] };
   });
   var plan = {
-    ringDeg: ar.phi * R2D, reference: { a: aR, e: eR, i: si / N * R2D, meanMotion: nBar, nodeRate: dOmega, period: T }, sats: sats, trade: trade, K: K, t1: t1, tradeT0: t1 + 3 * T / 4, tol: tol, isp: isp, warnings: warnings,
+    ringDeg: ar.phi * R2D, reference: { a: aR, e: eR, i: si / N * R2D, meanMotion: nBar, nodeRate: dOmega, period: T, state: ref.state.slice(), mass: ref.mass, cd: ref.cd, area: ref.area, step: hRef, span: tRef }, sats: sats, trade: trade, K: K, t1: t1, tradeT0: t1 + 3 * T / 4, tol: tol, isp: isp, warnings: warnings,
     totals: function () { return { dv: sats.reduce(function (s, r) { return s + r.dvTotal; }, 0), propellant: isp ? sats.reduce(function (s, r) { return s + r.propellant; }, 0) : null,
       campaign: Math.max.apply(null, sats.map(function (r) { return r.timeToSlot; })), worst: Math.max.apply(null, sats.map(function (r) { return r.slotError !== null ? r.slotError : r.plannedError; })) }; },
     // slot errors from the run's own rows (SIM_122): worst over the orbit after the last burn, and the drift over the two orbits after it
