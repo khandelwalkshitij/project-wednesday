@@ -74,6 +74,10 @@ const runJ2 = S.run(cfgJ2), phJ2 = runJ2.phasing;
   // Freeze into maneuvers (SIM_123): same burns and rows; planning is deterministic
   const frozen = S.freezePhasing(cfgJ2, phJ2), rerun = S.run(frozen), again = S.run(cfgJ2).phasing;
   check('SIM_123', 'a frozen config has no phasing block and reruns to the same rows as the planned run', !frozen.phasing && rowsOf(rerun.csv).join('\n') === rowsOf(runJ2.csv).join('\n'), frozen.maneuvers.length + ' maneuvers');
+  // plan.csv (SIM_123, SIM_124, SIM_126): the plan read back has the same burns, to the last bit, and Freeze from it gives the same config
+  const back = S.parsePlanCsv(runJ2.csv).phasing, same = back && back.sats.length === 6 && back.sats.every((r, k) => JSON.stringify(r.burns) === JSON.stringify(phJ2.sats[k].burns) && r.slot === phJ2.sats[k].slot);
+  check('SIM_123', 'plan.csv carries every burn exactly; Freeze from a loaded plan.csv gives the same config', same && JSON.stringify(S.freezePhasing(cfgJ2, back)) === JSON.stringify(frozen));
+  check('SIM_124', 'plan.csv totals and trade points match the plan', back && Math.abs(back.totals.dv - phJ2.totals().dv) < 1e-6 && Math.abs(back.totals.propellant - phJ2.totals().propellant) < 1e-6 && back.trade.length === phJ2.trade.length && Math.abs(back.K - phJ2.K) < 1e-3);
   check('SIM_123', 'planning is deterministic: the same config gives the same burns', JSON.stringify(again.sats.map(s => s.burns)) === JSON.stringify(phJ2.sats.map(s => s.burns))); }
 
 // 6. drag at 450 km, explicit slots, in order, 100 m tolerance (SIM_122)

@@ -299,7 +299,7 @@ export function* planPhasing(c, simulateFn) {
       timeToSlot: dv > 0 ? b[b.length - 1].t : 0, tEval: lastBurn(x), plannedError: rf.worst, slotError: null, driftPerDay: null, converged: rf.converged, iterations: rf.iterations, ang: ar.phi + offs[ar.slotOf[q2]] };
   });
   var plan = {
-    ringDeg: ar.phi * R2D, reference: { a: aR, e: eR, i: si / N * R2D, meanMotion: nBar, nodeRate: dOmega, period: T }, sats: sats, trade: trade, K: K, t1: t1, warnings: warnings,
+    ringDeg: ar.phi * R2D, reference: { a: aR, e: eR, i: si / N * R2D, meanMotion: nBar, nodeRate: dOmega, period: T }, sats: sats, trade: trade, K: K, t1: t1, tradeT0: t1 + 3 * T / 4, tol: tol, isp: isp, warnings: warnings,
     totals: function () { return { dv: sats.reduce(function (s, r) { return s + r.dvTotal; }, 0), propellant: isp ? sats.reduce(function (s, r) { return s + r.propellant; }, 0) : null,
       campaign: Math.max.apply(null, sats.map(function (r) { return r.timeToSlot; })), worst: Math.max.apply(null, sats.map(function (r) { return r.slotError !== null ? r.slotError : r.plannedError; })) }; },
     // slot errors from the run's own rows (SIM_122): worst over the orbit after the last burn, and the drift over the two orbits after it
@@ -327,4 +327,40 @@ export function freezePhasing(raw, plan) {
   plan.sats.forEach(function (r) { r.burns.forEach(function (b) { m.push({ sat: r.name, t_s: b.t, dv_m_s: b.dvLvlh.slice(), frame: 'lvlh' }); }); });
   delete out.phasing; if (m.length) out.maneuvers = m;
   return out;
+}
+
+// ---------------------------------------------------------------- plan.csv lines (SIM_123 to SIM_126)
+// Burn times and delta-v are written in full (shortest round-trip form), so Freeze from a loaded plan.csv reproduces the run.
+function g(x, d) { return x === null || x === undefined || !isFinite(x) ? 'n/a' : x.toFixed(d); }
+export function phasingHeaderLines(plan) {
+  var t = plan.totals(), R = plan.reference, H = [];
+  H.push('# phasing: ring_deg=' + g(plan.ringDeg, 6) + '; reference_a_m=' + g(R.a, 3) + '; reference_e=' + g(R.e, 7) + '; reference_i_deg=' + g(R.i, 6) + '; period_s=' + g(R.period, 3) +
+    '; node_rate_deg_per_day=' + g(R.nodeRate * R2D * 86400, 6) + '; slot_tolerance_m=' + plan.tol + '; isp_s=' + (plan.isp === null ? 'n/a' : plan.isp) + '; total_dv_m_s=' + g(t.dv, 6) +
+    '; total_propellant_kg=' + g(t.propellant, 6) + '; campaign_s=' + g(t.campaign, 3) + '; worst_slot_error_m=' + g(t.worst, 3) + '; trade_k_m=' + g(plan.K, 3) + '; trade_t0_s=' + g(plan.tradeT0, 3));
+  plan.sats.forEach(function (r) {
+    H.push('# phasing_report: sat=' + r.name + '; slot=' + r.slot + '; slot_deg=' + g(r.slotDeg, 6) + '; phase_change_deg=' + g(r.phaseChangeDeg, 6) + '; delta_a_m=' + g(r.da, 3) +
+      '; burn_kind=' + r.burns.map(function (b) { return b.kind; }).join(' ') + '; burn_t_s=' + r.burns.map(function (b) { return String(b.t); }).join(' ') +
+      '; burn_dv_lvlh_m_s=' + r.burns.map(function (b) { return b.dvLvlh.map(String).join('/'); }).join(' ') + '; dv_total_m_s=' + g(r.dvTotal, 6) + '; propellant_kg=' + g(r.propellant, 6) +
+      '; time_to_slot_s=' + g(r.timeToSlot, 3) + '; slot_error_m=' + g(r.slotError, 3) + '; drift_m_per_day=' + g(r.driftPerDay, 3) + '; converged=' + (r.converged ? 'yes' : 'no') + '; iterations=' + r.iterations);
+  });
+  plan.trade.forEach(function (p) { H.push('# phasing_trade: days=' + p.days + '; analytic_dv_m_s=' + g(p.analytic, 6) + '; refined_dv_m_s=' + g(p.refined, 6)); });
+  plan.warnings.forEach(function (w) { H.push('# phasing_warning: ' + w.replace(/[\r\n]+/g, ' ')); });
+  return H;
+}
+function kv(str) { var o = {}; str.split('; ').forEach(function (p) { var j = p.indexOf('='); if (j > 0) o[p.slice(0, j)] = p.slice(j + 1); }); return o; }
+function nv(x) { return x === undefined || x === 'n/a' ? null : +x; }
+// the plan back from plan.csv header lines (meta from parsePlanCsv); null when the run had no phasing
+export function readPhasing(meta) {
+  if (!meta.phasing) return null;
+  var f = kv(meta.phasing);
+  var sats = meta.phasingReports.map(function (line) {
+    var r = kv(line), kinds = r.burn_kind ? r.burn_kind.split(' ') : [], ts = r.burn_t_s ? r.burn_t_s.split(' ').map(Number) : [], dvs = r.burn_dv_lvlh_m_s ? r.burn_dv_lvlh_m_s.split(' ') : [];
+    var burns = ts.map(function (t, k) { var v = dvs[k].split('/').map(Number); return { kind: kinds[k], t: t, dvLvlh: v, dv: Math.hypot(v[0], v[1], v[2]) }; });
+    return { name: r.sat, slot: +r.slot, slotDeg: +r.slot_deg, phaseChangeDeg: +r.phase_change_deg, da: +r.delta_a_m, burns: burns, dvTotal: +r.dv_total_m_s, propellant: nv(r.propellant_kg),
+      timeToSlot: +r.time_to_slot_s, slotError: nv(r.slot_error_m), driftPerDay: nv(r.drift_m_per_day), converged: r.converged === 'yes', iterations: +r.iterations };
+  });
+  return { ringDeg: +f.ring_deg, reference: { a: +f.reference_a_m, e: +f.reference_e, i: +f.reference_i_deg, period: +f.period_s, nodeRateDegPerDay: +f.node_rate_deg_per_day },
+    tol: +f.slot_tolerance_m, isp: nv(f.isp_s), totals: { dv: +f.total_dv_m_s, propellant: nv(f.total_propellant_kg), campaign: +f.campaign_s, worst: nv(f.worst_slot_error_m) },
+    K: +f.trade_k_m, tradeT0: +f.trade_t0_s, sats: sats,
+    trade: meta.phasingTrade.map(function (line) { var r = kv(line); return { days: +r.days, analytic: +r.analytic_dv_m_s, refined: nv(r.refined_dv_m_s) }; }), warnings: meta.phasingWarnings.slice() };
 }

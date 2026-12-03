@@ -497,6 +497,10 @@ Every run writes `plan.csv`: comment lines starting with `#`, a column header, t
 | `# column:` | Name, unit and frame of each column. |
 | `# report:` | One line per satellite; keys below. |
 | `# gs_report:` | With ground stations: one line per satellite and station; keys below. |
+| `# phasing:` | With phasing: the reference orbit, the ring rotation and the batch totals; keys below. |
+| `# phasing_report:` | With phasing: one line per phased satellite, with its burns; keys below. |
+| `# phasing_trade:` | With `phasing.trade`: one line per campaign length; keys below. |
+| `# phasing_warning:` | With phasing: one line per planner warning, such as a satellite out of the mean plane or a slot error above the tolerance. |
 | `# impact:` | One line per satellite that hit the surface or re-entered; keys below. |
 
 ### Columns
@@ -527,5 +531,9 @@ A satellite that hits the surface or re-enters has no rows after that time.
 | `ltan_start`, `ltan_end`, `ltan_drift_min_per_day` | LTAN at the start and end, and its drift rate (Earth). |
 
 With ground stations, each `# report:` line also has the statistics for the satellite with any station: `gs_passes`, `gs_passes_per_day`, `gs_contact_s_per_day`, `gs_mean_gap_s`, `gs_max_gap_s`. Each `# gs_report:` line has `sat`, `station`, `passes`, `passes_per_day`, `contact_s_per_day`, `mean_pass_s`, `mean_gap_s`, `max_gap_s` and `max_elev_deg`, with `n/a` where there is nothing to report (no passes, or fewer than two). The statistics are defined under [ground_stations](#ground_stations).
+
+The `# phasing:` line has `ring_deg` (where slot 0 sits, degrees ahead of the reference), `reference_a_m`, `reference_e`, `reference_i_deg` (the reference's mean starting orbit), `period_s` (its measured mean period, node to node), `node_rate_deg_per_day`, `slot_tolerance_m`, `isp_s`, `total_dv_m_s`, `total_propellant_kg`, `campaign_s` (when the last satellite reaches its slot), `worst_slot_error_m`, and `trade_k_m` and `trade_t0_s`, which give the analytic trade curve: total delta-v = `trade_k_m` / (t - `trade_t0_s`) for a campaign of t seconds.
+
+Each `# phasing_report:` line has `sat`, `slot` (1 to N), `slot_deg`, `phase_change_deg` (positive is ahead), `delta_a_m` (the drift orbit's change in semi-major axis), `burn_kind` (`entry exit trim`), `burn_t_s` and `burn_dv_lvlh_m_s` (one radial/along-track/cross-track triple per burn, space-separated, written in full so a loaded file can be frozen into the same burns), `dv_total_m_s`, `propellant_kg`, `time_to_slot_s` (the last burn), `slot_error_m` (from the run's own rows, the worst over the orbit after the last burn), `drift_m_per_day` (the drift left over the two orbits after it), `converged` (`yes` or `no`) and `iterations`. Each `# phasing_trade:` line has `days`, `analytic_dv_m_s` and `refined_dv_m_s`, with `n/a` when no plan fits that length.
 
 Impact lines have `sat`, `kind` (`reentry` with drag, `impact` without), `epoch_utc`, `t_s`, `body_fixed_m` (x y z), `lat_deg` and `lon_deg`.

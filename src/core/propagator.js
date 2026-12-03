@@ -16,7 +16,7 @@ import { fitLine, fmtHms, ltanFromMatrix, unwrapHours } from './ltan.js';
 import { crc32, mmul, mvec, rotZ } from './math.js';
 import { moonPosition } from './moon.js';
 import { makeParent } from './parent.js';
-import { planPhasing } from './phasing.js';
+import { phasingHeaderLines, planPhasing } from './phasing.js';
 import { allPasses } from './stations.js';
 import { inShadow, sunDirection, sunDistanceAu } from './sun.js';
 import { formatUtc, leap, utcNominal } from './time.js';
@@ -356,6 +356,7 @@ export function* simulate(rawConfig, opts) {
     if (r.impact) H.push('# impact: sat=' + r.name + '; kind=' + r.impact.kind + '; epoch_utc=' + r.impact.epoch + '; t_s=' + r.impact.t.toFixed(3) + '; body_fixed_m=' + r.impact.bodyFixed.map(function (v) { return v.toFixed(3); }).join(' ') +
       '; lat_deg=' + r.impact.latDeg.toFixed(5) + '; lon_deg=' + r.impact.lonDeg.toFixed(5));
   });
+  if (ph) phasingHeaderLines(ph).forEach(function (l) { H.push(l); });         // SIM_123 to SIM_126
   H.push(COLUMNS.map(function (col) { return col[0]; }).join(','));
   return { csv: H.join('\n') + '\n' + lines.join('\n') + '\n', report: report, rows: lines.length, steps: aStats ? aStats.steps : Math.min(c.nSteps, n), dt: aStats ? null : h, integrator: aStats ? { type: 'dop853', rejected: aStats.rejected, events: aStats.events, hMin: aStats.hMin, hMax: aStats.hMax } : { type: 'rk4' }, parent: { shape: P.shape, mu: P.mu, radius: P.radius }, stations: c.stations, passes: gs, phasing: ph };
 }
