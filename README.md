@@ -33,7 +33,8 @@ The app's Documentation tab and the field list under its JSON box are generated 
 - **Inputs:** Keplerian or Cartesian states, TLEs (initial state from SGP4/SDP4, then propagated with this force model), Walker and train patterns.
 - **Checks:** energy residual after removing the work of drag, SRP and Sun and Moon gravity and the energy of burns, so the report shows pure numerical error. Jacobi integral for a uniform sphere.
 - **Ground stations:** WGS84 stations with an elevation mask. Passes (AOS, LOS, peak elevation) are found to under 1 ms of Orekit with 60 s rows. Per-station and network statistics: passes per day, contact time and gaps.
-- **Outputs:** `plan.csv` ephemeris, LTAN, altitude, beta angle, eclipse, inter-satellite range and ground-station pass charts, each exportable as CSV.
+- **Phasing:** spreads a launch batch into evenly spaced or chosen slots along its orbit. Burns are planned in the full force model, and the plan reports a delta-v and propellant budget and a trade of delta-v against campaign length. Freeze writes the burns into the config as maneuvers.
+- **Outputs:** `plan.csv` ephemeris, LTAN, altitude, beta angle, eclipse, inter-satellite range, ground-station pass and phasing trade charts, each exportable as CSV.
 
 Not modelled: tesseral harmonics, JPL-grade ephemerides, penumbra, attitude. See [accuracy and limits](docs/accuracy.md).
 
